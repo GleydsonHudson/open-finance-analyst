@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "description": "Open Finance Analyst Codex marketplace workspace.",
   "private": true,
+  "engines": {
+    "node": ">=18"
+  },
   "workspaces": [
     "plugins/*"
   ],
   "scripts": {
-    "test": "npm run test:manifests",
-    "test:manifests": "bash plugins/open-finance-analyst/tests/manifests/test-manifests.sh"
+    "test": "node scripts/test-manifests.mjs",
+    "test:manifests": "node scripts/test-manifests.mjs"
   }
 }
