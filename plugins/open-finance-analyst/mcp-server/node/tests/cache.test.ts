@@ -76,6 +76,31 @@ describe("cache keys", () => {
     }
   });
 
+  it("rejects lowercase and uppercase concatenated sensitive identifiers", () => {
+    const names = [
+      "apikey",
+      "accesskey",
+      "secretkey",
+      "clientsecret",
+      "accesstoken",
+      "refreshtoken",
+      "authtoken",
+      "sessionid",
+      "sessiontoken",
+      "googleapplicationcredentials",
+      "authorizationheader",
+      "cookieheader",
+      "passwordhash",
+      "credentialpath",
+    ];
+
+    for (const name of names.flatMap((identifier) => [identifier, identifier.toUpperCase()])) {
+      expect(() => createCacheKey("fred", "/series/observations", { request: { [name]: "private" } })).toThrow(
+        "Cache parameters must not include sensitive values",
+      );
+    }
+  });
+
   it("allows ordinary identifiers that only contain sensitive token substrings", () => {
     const parameters = {
       author: "Gleydson",

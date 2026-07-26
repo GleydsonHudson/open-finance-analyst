@@ -29,6 +29,23 @@ const SENSITIVE_PARAMETER_TOKENS = new Set([
   "token",
 ]);
 
+const SENSITIVE_COMPOUND_IDENTIFIERS = new Set([
+  "apikey",
+  "accesskey",
+  "secretkey",
+  "clientsecret",
+  "accesstoken",
+  "refreshtoken",
+  "authtoken",
+  "sessionid",
+  "sessiontoken",
+  "googleapplicationcredentials",
+  "authorizationheader",
+  "cookieheader",
+  "passwordhash",
+  "credentialpath",
+]);
+
 function identifierTokens(identifier: string): string[] {
   return identifier
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -39,7 +56,11 @@ function identifierTokens(identifier: string): string[] {
 }
 
 function isSensitiveParameterName(name: string): boolean {
-  return identifierTokens(name).some((token) => SENSITIVE_PARAMETER_TOKENS.has(token));
+  const normalized = name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  return (
+    SENSITIVE_COMPOUND_IDENTIFIERS.has(normalized) ||
+    identifierTokens(name).some((token) => SENSITIVE_PARAMETER_TOKENS.has(token))
+  );
 }
 
 function canonicalize(value: unknown, key = ""): unknown {
