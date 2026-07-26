@@ -43,6 +43,8 @@ jobs:
         run: .ci-python/bin/python -m pytest -q plugins/open-finance-analyst/mcp-server/python
       - name: Build committed server artifact
         run: npm run build
+      - name: Verify committed server artifact is reproducible
+        run: git diff --exit-code -- plugins/open-finance-analyst/mcp-server/node/dist/index.js
       - name: Run offline smoke tests
         run: npm run test:smoke
       - name: Scan release package

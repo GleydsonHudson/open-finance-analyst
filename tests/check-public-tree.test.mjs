@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
@@ -18,6 +18,12 @@ async function write(root, path, contents) {
   const target = join(root, path);
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, contents, "utf8");
+}
+
+async function writeBytes(root, path, contents) {
+  const target = join(root, path);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, contents);
 }
 
 async function makeValidPublicTree() {
@@ -104,6 +110,115 @@ test("rejects private keys and common access tokens without printing their value
   assert.doesNotMatch(result.stderr, new RegExp(accessToken, "u"));
 });
 
+test("rejects required manifests removed from the index even when their files remain", async (context) => {
+  for (const path of [
+    ".agents/plugins/marketplace.json",
+    "plugins/sample/.codex-plugin/plugin.json",
+  ]) {
+    await context.test(path, async () => {
+      const root = await makeValidPublicTree();
+      execFileSync("git", ["rm", "--cached", "--quiet", "--", path], { cwd: root });
+
+      const result = scan(root);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /required manifest is not a tracked regular file/u);
+    });
+  }
+});
+
+test("rejects tracked symbolic links and gitlinks without reading their targets", async (context) => {
+  await context.test("symbolic link", async () => {
+    const root = await makeValidPublicTree();
+    const outside = join(dirname(root), `outside-${Date.now()}.txt`);
+    temporaryRoots.push(outside);
+    await writeFile(outside, "safe external fixture\n", "utf8");
+    await symlink(outside, join(root, "linked.txt"));
+    execFileSync("git", ["add", "linked.txt"], { cwd: root });
+
+    const result = scan(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /symbolic link is tracked/u);
+  });
+
+  await context.test("gitlink", async () => {
+    const root = await makeValidPublicTree();
+    const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    execFileSync("git", ["update-index", "--add", "--cacheinfo", `160000,${emptyTree},vendor/module`], { cwd: root });
+
+    const result = scan(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /gitlink is tracked/u);
+  });
+});
+
+test("scans UTF-16 and NUL-containing tracked blobs for private material", async (context) => {
+  const marker = ["-----BEGIN EC ", "PRIVATE KEY-----"].join("");
+  await context.test("UTF-16 little endian", async () => {
+    const root = await makeValidPublicTree();
+    await writeBytes(root, "encoded-le.bin", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(marker, "utf16le")]));
+    execFileSync("git", ["add", "encoded-le.bin"], { cwd: root });
+    const result = scan(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /private key/u);
+  });
+
+  await context.test("UTF-16 big endian", async () => {
+    const root = await makeValidPublicTree();
+    const littleEndian = Buffer.from(marker, "utf16le");
+    littleEndian.swap16();
+    await writeBytes(root, "encoded-be.bin", Buffer.concat([Buffer.from([0xfe, 0xff]), littleEndian]));
+    execFileSync("git", ["add", "encoded-be.bin"], { cwd: root });
+    const result = scan(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /private key/u);
+  });
+
+  await context.test("raw ASCII inside a NUL blob", async () => {
+    const root = await makeValidPublicTree();
+    const dsaMarker = ["-----BEGIN DSA ", "PRIVATE KEY-----"].join("");
+    await writeBytes(root, "raw.bin", Buffer.concat([Buffer.from([0, 1, 0]), Buffer.from(dsaMarker, "ascii"), Buffer.from([0])]));
+    execFileSync("git", ["add", "raw.bin"], { cwd: root });
+    const result = scan(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /private key/u);
+  });
+});
+
+test("rejects expanded project and payment token formats without exposing values", async (context) => {
+  for (const [name, token] of [
+    ["project", ["sk", "-proj-", "A".repeat(32)].join("")],
+    ["payment", ["sk", "_live_", "B".repeat(32)].join("")],
+  ]) {
+    await context.test(name, async () => {
+      const root = await makeValidPublicTree();
+      await write(root, "expanded-token.txt", `${token}\n`);
+      execFileSync("git", ["add", "expanded-token.txt"], { cwd: root });
+      const result = scan(root);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /access token/u);
+      assert.doesNotMatch(result.stderr, new RegExp(token, "u"));
+    });
+  }
+});
+
+test("rejects case-insensitive macOS and Windows user roots with or without trailing separators", async (context) => {
+  for (const [name, userPath] of [
+    ["mac without trailing separator", ["/", "users", "/Example"].join("")],
+    ["mac with trailing path", ["/", "USERS", "/Example/work"].join("")],
+    ["Windows without trailing separator", ["C:", "\\", "uSeRs", "\\Example"].join("")],
+    ["Windows with forward separators", ["d:", "/", "USERS", "/Example/work"].join("")],
+  ]) {
+    await context.test(name, async () => {
+      const root = await makeValidPublicTree();
+      await write(root, "path.txt", `${userPath}\n`);
+      execFileSync("git", ["add", "path.txt"], { cwd: root });
+      const result = scan(root);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /absolute user path/u);
+    });
+  }
+});
+
 test("rejects a missing build artifact referenced by the MCP manifest", async () => {
   const root = await makeValidPublicTree();
   await rm(join(root, "plugins/sample/mcp-server/node/dist/index.js"));
@@ -140,4 +255,21 @@ test("bounds diagnostics when many tracked files violate the same rule", async (
   assert.equal(result.status, 1);
   assert.match(result.stderr, /additional finding/u);
   assert.ok(result.stderr.split("\n").length <= 30, "diagnostics must remain bounded");
+});
+
+test("sanitizes diagnostic paths and caps their total UTF-8 size", async () => {
+  const root = await makeValidPublicTree();
+  const userPath = ["/", "Users", "/example"].join("");
+  const forgedPath = ["bad", "\n", "forged finding", "\u001b", ".txt"].join("");
+  await write(root, forgedPath, `${userPath}\n`);
+  for (let index = 0; index < 30; index += 1) {
+    await write(root, `${"x".repeat(180)}-${String(index).padStart(2, "0")}.txt`, `${userPath}\n`);
+  }
+  execFileSync("git", ["add", "."], { cwd: root });
+
+  const result = scan(root);
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stderr, /\u001b|\r/u);
+  assert.doesNotMatch(result.stderr, /bad\nforged finding/u);
+  assert.ok(Buffer.byteLength(result.stderr, "utf8") <= 4096, "diagnostics must have a byte cap");
 });
