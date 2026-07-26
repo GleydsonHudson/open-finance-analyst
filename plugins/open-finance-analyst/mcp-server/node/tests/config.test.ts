@@ -28,6 +28,12 @@ describe("configuration", () => {
     expect(loadConfig({}).googleSheetsWriteEnabled).toBe(false);
   });
 
+  it("rejects invalid sheet-write boolean values", () => {
+    expect(() =>
+      loadConfig({ GOOGLE_SHEETS_WRITE_ENABLED: "enabled" }),
+    ).toThrow("GOOGLE_SHEETS_WRITE_ENABLED");
+  });
+
   it("redacts configured secrets", () => {
     expect(redactSecrets("token=secret-123", ["secret-123"])).toBe(
       "token=[REDACTED]",

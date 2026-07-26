@@ -5,7 +5,7 @@ export type ProviderErrorOptions = {
   code: string;
   retryable: boolean;
   message: string;
-  secrets?: readonly string[];
+  secrets: readonly [string, ...string[]];
 };
 
 export class ProviderError extends Error {
@@ -13,8 +13,13 @@ export class ProviderError extends Error {
   readonly code: string;
   readonly retryable: boolean;
 
-  constructor({ provider, code, retryable, message, secrets = [] }: ProviderErrorOptions) {
-    super(redactSecrets(message, secrets));
+  constructor({ provider, code, retryable, message, secrets }: ProviderErrorOptions) {
+    const usableSecrets = secrets.filter((secret) => secret.length > 0);
+    if (usableSecrets.length === 0) {
+      throw new Error("ProviderError requires a non-empty secret set");
+    }
+
+    super(redactSecrets(message, usableSecrets));
     this.name = "ProviderError";
     this.provider = provider;
     this.code = code;

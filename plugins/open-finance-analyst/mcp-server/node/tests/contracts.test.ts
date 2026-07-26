@@ -7,6 +7,7 @@ import {
   SourceRefSchema,
   ToolEnvelopeSchema,
 } from "../src/contracts.js";
+import type { ProviderErrorOptions } from "../src/errors.js";
 
 describe("shared finance contracts", () => {
   it("requires provenance and retrieval time", () => {
@@ -73,5 +74,29 @@ describe("shared finance contracts", () => {
     expect(error.provider).toBe("example");
     expect(error.code).toBe("unauthorized");
     expect(error.retryable).toBe(false);
+  });
+
+  it("rejects an unredactable error before exposing a raw credential", () => {
+    const rawCredential = "secret-456";
+    const unsafeOptions = {
+      provider: "example",
+      code: "unauthorized",
+      retryable: false,
+      message: `token=${rawCredential} was rejected`,
+      secrets: [],
+    } as unknown as ProviderErrorOptions;
+
+    let thrown: unknown;
+    try {
+      new ProviderError(unsafeOptions);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe(
+      "ProviderError requires a non-empty secret set",
+    );
+    expect((thrown as Error).message).not.toContain(rawCredential);
   });
 });
