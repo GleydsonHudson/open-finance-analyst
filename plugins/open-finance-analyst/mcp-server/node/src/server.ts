@@ -1,0 +1,58 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
+import type { AppConfig } from "./config.js";
+
+export type FinanceServerDependencies = {
+  cachePath: string;
+  config: Readonly<AppConfig>;
+  nodeVersion?: string;
+  pythonAvailable?: () => boolean | Promise<boolean>;
+};
+
+type FinanceHealth = {
+  cachePath: string;
+  nodeVersion: string;
+  providers: {
+    fred: boolean;
+    google: boolean;
+    premium: boolean;
+    sec: boolean;
+  };
+  pythonAvailable: boolean;
+};
+
+function configuredProviders(config: Readonly<AppConfig>): FinanceHealth["providers"] {
+  return {
+    fred: Boolean(config.fredApiKey),
+    google: Boolean(config.googleApplicationCredentials),
+    premium: Boolean(config.premiumProviderApiKey),
+    sec: Boolean(config.secUserAgent),
+  };
+}
+
+export function createFinanceServer(dependencies: FinanceServerDependencies): McpServer {
+  const server = new McpServer({ name: "open-finance-analyst", version: "0.1.0" });
+
+  server.registerTool(
+    "finance_health",
+    {
+      description: "Reports local runtime and provider configuration without exposing credentials.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const health: FinanceHealth = {
+        cachePath: dependencies.cachePath,
+        nodeVersion: dependencies.nodeVersion ?? process.version,
+        providers: configuredProviders(dependencies.config),
+        pythonAvailable: (await dependencies.pythonAvailable?.()) ?? false,
+      };
+
+      return {
+        content: [{ type: "text", text: JSON.stringify(health) }],
+        structuredContent: health,
+      };
+    },
+  );
+
+  return server;
+}

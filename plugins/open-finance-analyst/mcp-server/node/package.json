@@ -7,14 +7,17 @@
     "node": ">=18"
   },
   "scripts": {
+    "build": "tsup --config tsup.config.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
+    "tsup": "^8.5.1",
     "typescript": "^5.7.3",
     "vitest": "^2.1.9"
   }

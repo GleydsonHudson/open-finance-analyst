@@ -4,6 +4,8 @@ node_modules/
 .venv/
 .env
 dist/
+!plugins/open-finance-analyst/mcp-server/node/dist/
+!plugins/open-finance-analyst/mcp-server/node/dist/index.js
 coverage/
 __pycache__/
 .pytest_cache/
