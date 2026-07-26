@@ -20,7 +20,11 @@ Compare contractual cash flows and risks on consistent conventions. Keep quoted 
 - Use `finance_macro_series` for explicitly identified policy-rate, inflation, or other macro series needed to frame a scenario.
 - Use `finance_market_history` for bounded market-price, yield, or FX history when the requested comparison needs it.
 
-Keep calculations in the MCP tools. Select consistent inputs, validate the returned conventions, and explain results. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Do not substitute hand-calculated price, yield, duration, or convexity for an unsupported tool result.
+Delegate all numeric calculations to the MCP tools. Select consistent inputs, validate the returned conventions, and explain results. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Do not substitute hand-calculated price, yield, duration, or convexity for an unsupported tool result.
+
+Supported calculations are cash flows, price, yield, Macaulay duration, and convexity under the documented tool conventions.
+
+Refuse to calculate accrued interest, clean/dirty conversion, or Actual/Actual unless authoritative user-supplied sourced values or conversions resolve the unsupported input.
 
 ## Analyze in order
 

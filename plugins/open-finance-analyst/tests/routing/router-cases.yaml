@@ -90,6 +90,19 @@
     "expected_questions": []
   },
   {
+    "request": "Import my Treasury portfolio, normalize holdings, and stress its interest rate risk",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-portfolio", "analyze-financial-risk"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
+    "request": "Analyze Treasury duration and separately calculate correlation for my equity portfolio",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds", "analyze-financial-risk"],
+    "expected_questions": []
+  },
+  {
     "request": "Analyze GDP and inflation with the latest available macroeconomic series",
     "provided_fields": ["asset", "objective", "as-of date"],
     "expected_skills": ["analyze-macroeconomics"],

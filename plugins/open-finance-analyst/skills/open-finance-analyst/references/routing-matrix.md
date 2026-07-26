@@ -28,6 +28,18 @@ Match the request against these rules and preserve route order. Apply a `precede
       ]
     },
     {
+      "skill": "analyze-public-bonds",
+      "matchAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "tools": ["finance_bond_analysis", "finance_macro_series", "finance_market_history"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"},
+        {"field": "base currency", "whenAny": ["compare", "versus", "cross-currency"]},
+        {"field": "tax residence", "whenAny": ["after-tax", "after tax", "tax-aware", "net of tax"]}
+      ]
+    },
+    {
       "skill": "analyze-financial-risk",
       "matchAny": ["stress", "risk", "drawdown", "correlation", "value at risk"],
       "tools": ["finance_market_history", "finance_portfolio_analysis", "finance_risk_metrics"],
@@ -41,18 +53,6 @@ Match the request against these rules and preserve route order. Apply a `precede
         {"field": "return convention", "whenAny": ["value at risk"]},
         {"field": "benchmark", "whenAny": ["value at risk"]},
         {"field": "confidence level", "whenAny": ["value at risk"]}
-      ]
-    },
-    {
-      "skill": "analyze-public-bonds",
-      "matchAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
-      "tools": ["finance_bond_analysis", "finance_macro_series", "finance_market_history"],
-      "materialInputs": [
-        {"field": "asset", "when": "always"},
-        {"field": "objective", "when": "always"},
-        {"field": "as-of date", "when": "always"},
-        {"field": "base currency", "whenAny": ["compare", "versus", "cross-currency"]},
-        {"field": "tax residence", "whenAny": ["after-tax", "after tax", "tax-aware", "net of tax"]}
       ]
     },
     {
@@ -118,7 +118,15 @@ Match the request against these rules and preserve route order. Apply a `precede
     {
       "primary": "analyze-public-bonds",
       "whenAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "unlessAny": ["stress", "correlation", "separately"],
       "suppresses": ["analyze-financial-risk", "analyze-macroeconomics"]
+    },
+    {
+      "primary": "analyze-financial-risk",
+      "whenAny": ["stress", "correlation"],
+      "requiresAny": ["portfolio", "normalize holdings", "import portfolio"],
+      "unlessAny": ["separately"],
+      "suppresses": ["analyze-public-bonds", "analyze-macroeconomics"]
     },
     {
       "primary": "analyze-real-estate-funds",

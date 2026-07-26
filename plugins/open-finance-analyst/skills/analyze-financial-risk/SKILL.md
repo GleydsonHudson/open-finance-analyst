@@ -20,7 +20,11 @@ Treat every risk statistic as conditional on its data, conventions, and model. R
 - Use `finance_portfolio_analysis` only to obtain supported market-value positions and exposures before selecting a price series.
 - Use `finance_risk_metrics` only for observations, mean and annualized return, volatility, maximum drawdown, historical VaR, historical CVaR, and beta.
 
-Keep calculations in the MCP tools. Select inputs, validate returned sample metadata, and explain results. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Never recompute a conflicting statistic by hand to conceal a tool limitation.
+Delegate all numeric calculations to the MCP tools. Select inputs, validate returned sample metadata, and explain results. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Never recompute a conflicting statistic by hand to conceal a tool limitation.
+
+Refuse numeric stress, correlation, sensitivity, and hypothetical scenario results.
+
+Describe qualitative scenario inputs only and state that no numeric impact was calculated.
 
 ## Analyze in order
 

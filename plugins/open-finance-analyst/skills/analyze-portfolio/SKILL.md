@@ -21,7 +21,11 @@ Validate the holdings before interpreting them. Keep reported positions, market 
 - Use `finance_portfolio_analysis` only for total market value, normalized position market values and weights, and asset-class, currency, and sector exposures.
 - Use `finance_write_sheet` only when the user explicitly requests persistence and every write gate succeeds. Preview the intended range and values before writing.
 
-Keep calculations in the MCP tools. Select and validate inputs, preserve each tool envelope's provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations, then explain the returned results. Do not recreate portfolio arithmetic in prose.
+Delegate all numeric calculations to the MCP tools. Select and validate inputs, preserve each tool envelope's provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations, then explain the returned results. Do not recreate portfolio arithmetic in prose.
+
+Refuse numeric stress, scenario, correlation, sensitivity, concentration, geography, issuer, and rebalance results.
+
+Describe qualitative scenario inputs only and state that no numeric impact was calculated.
 
 ## Analyze in order
 

@@ -247,6 +247,25 @@ function realEstateFundContractErrors(reference) {
   return errors;
 }
 
+function skillCapabilityErrors(name, skill) {
+  const errors = [];
+  if (!/Delegate all numeric calculations to the MCP tools/i.test(skill)) errors.push("calculation delegation");
+  if (name === "analyze-portfolio") {
+    if (!/Refuse numeric stress, scenario, correlation, sensitivity, concentration, geography, issuer, and rebalance results/i.test(skill)) errors.push("portfolio refusal");
+    if (!/Describe qualitative scenario inputs only/i.test(skill)) errors.push("portfolio capability boundary");
+  } else if (name === "analyze-financial-risk") {
+    if (!/Refuse numeric stress, correlation, sensitivity, and hypothetical scenario results/i.test(skill)) errors.push("risk refusal");
+    if (!/Describe qualitative scenario inputs only/i.test(skill)) errors.push("risk capability boundary");
+  } else if (name === "analyze-public-bonds") {
+    if (!/Refuse to calculate accrued interest, clean\/dirty conversion, or Actual\/Actual/i.test(skill)) errors.push("bond refusal");
+    if (!/Supported calculations are cash flows, price, yield, Macaulay duration, and convexity/i.test(skill)) errors.push("bond capability boundary");
+  } else if (name === "analyze-real-estate-funds") {
+    if (!/SEC tools only for a U\.S\. REIT with a CIK/i.test(skill)) errors.push("REIT capability boundary");
+    if (!/Refuse a fundamental conclusion.*Brazilian FII.*evidence.*unavailable/is.test(skill)) errors.push("FII refusal");
+  }
+  return errors;
+}
+
 test("creates all requested specialist skills", () => {
   const missing = Object.keys(contracts).filter((name) => !existsSync(join(skillRoot, name, "SKILL.md")));
   assert.deepEqual(missing, [], `missing Task 10 skills: ${missing.join(", ")}`);
@@ -444,4 +463,26 @@ test("rejects specialist claims beyond the implemented tool contracts", () => {
   assert.match(portfolioContractErrors(portfolioStress).join("\n"), /portfolio tool outputs/);
   assert.match(riskConventionErrors(riskCorrelation).join("\n"), /risk tool outputs/);
   assert.match(bondConventionErrors(actualActual).join("\n"), /bond day counts/);
+});
+
+test("requires calculation delegation, refusal, and capability boundaries in each skill body", () => {
+  for (const name of ["analyze-portfolio", "analyze-financial-risk", "analyze-public-bonds", "analyze-real-estate-funds"]) {
+    assert.deepEqual(skillCapabilityErrors(name, readSkill(name)), [], name);
+  }
+});
+
+test("rejects direct skill mutations to delegation, refusal, and capability boundaries", () => {
+  const portfolio = readSkill("analyze-portfolio");
+  const risk = readSkill("analyze-financial-risk");
+  const bonds = readSkill("analyze-public-bonds");
+  const funds = readSkill("analyze-real-estate-funds");
+  const noPortfolioDelegation = portfolio.replace(/^Delegate all numeric calculations[^\n]*\n/mu, "");
+  const permissiveRisk = risk.replaceAll(/^(?:\d+\. )?Refuse numeric stress[^\n]*\n/gmu, "Allow numeric stress, correlation, sensitivity, and hypothetical scenario results.\n");
+  const noBondBoundary = bonds.replace(/^Supported calculations are[^\n]*\n/mu, "");
+  const permissiveFii = funds.replace(/SEC tools only for a U\.S\. REIT with a CIK/gu, "SEC tools for every FII and REIT");
+  for (const [original, mutated] of [[portfolio, noPortfolioDelegation], [risk, permissiveRisk], [bonds, noBondBoundary], [funds, permissiveFii]]) assert.notEqual(mutated, original);
+  assert.match(skillCapabilityErrors("analyze-portfolio", noPortfolioDelegation).join("\n"), /calculation delegation/);
+  assert.match(skillCapabilityErrors("analyze-financial-risk", permissiveRisk).join("\n"), /risk refusal/);
+  assert.match(skillCapabilityErrors("analyze-public-bonds", noBondBoundary).join("\n"), /bond capability boundary/);
+  assert.match(skillCapabilityErrors("analyze-real-estate-funds", permissiveFii).join("\n"), /REIT capability boundary/);
 });

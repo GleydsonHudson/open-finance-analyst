@@ -50,7 +50,9 @@ function selectRoutes(config, request) {
   const suppressed = new Set();
   for (const rule of config.precedence) {
     const applies = matchedSkills.has(rule.primary)
-      && rule.whenAny.some((term) => normalized.includes(term));
+      && rule.whenAny.some((term) => normalized.includes(term))
+      && (!rule.requiresAny || rule.requiresAny.some((term) => normalized.includes(term)))
+      && (!rule.unlessAny || !rule.unlessAny.some((term) => normalized.includes(term)));
     if (applies) {
       for (const skill of rule.suppresses) {
         if (matchedSkills.has(skill)) suppressed.add(skill);
@@ -111,6 +113,27 @@ test("requires bond-specific precedence without suppressing portfolio risk hando
   }
   const genuineMulti = cases.find(({ request }) => request.includes("normalize holdings"));
   assert.deepEqual(selectRoutes(config, genuineMulti.request), ["analyze-portfolio", "analyze-financial-risk"]);
+});
+
+test("rejects bond precedence mutations that erase distinct portfolio risk deliverables", () => {
+  const config = loadRoutingConfig();
+  const cases = JSON.parse(readFileSync(casesPath, "utf8"));
+  const bondRule = config.precedence.find(({ primary }) => primary === "analyze-public-bonds");
+  const portfolioRiskRule = config.precedence.find(({ primary, suppresses }) => primary === "analyze-financial-risk" && suppresses.includes("analyze-public-bonds"));
+  assert.ok(bondRule?.unlessAny, "bond precedence must preserve distinct risk deliverables");
+  assert.ok(portfolioRiskRule, "portfolio risk precedence must suppress incidental bond matches");
+  const withoutBondException = {
+    ...config,
+    precedence: config.precedence.map((rule) => rule === bondRule ? { ...rule, unlessAny: [] } : rule),
+  };
+  const withoutPortfolioRisk = {
+    ...config,
+    precedence: config.precedence.filter((rule) => rule !== portfolioRiskRule),
+  };
+  const separate = cases.find(({ request }) => request.includes("separately calculate correlation"));
+  const imported = cases.find(({ request }) => request.includes("Import my Treasury portfolio"));
+  assert.notDeepEqual(selectRoutes(withoutBondException, separate.request), separate.expected_skills);
+  assert.notDeepEqual(selectRoutes(withoutPortfolioRisk, imported.request), imported.expected_skills);
 });
 
 test("declares the exact specialist and Task 8 tool sets", () => {

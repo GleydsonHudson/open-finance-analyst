@@ -20,7 +20,11 @@ Compare the underlying economics without pretending Brazilian FIIs and U.S. REIT
 - Use `finance_filings` only for official SEC filing records for a U.S. REIT identified by CIK.
 - Use `finance_market_history` for bounded price or total-return history with explicit dates, interval, currency, and missing-data treatment.
 
-Keep calculations in the MCP tools. The company tools retrieve evidence but do not calculate FFO, AFFO, leverage, occupancy, tenant concentration, or debt schedules. Report issuer-disclosed values and definitions only; refuse derived values. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Never invent a missing figure.
+Delegate all numeric calculations to the MCP tools. The company tools retrieve evidence but do not calculate FFO, AFFO, leverage, occupancy, tenant concentration, or debt schedules. Report issuer-disclosed values and definitions only; refuse derived values. Preserve provider, URL, retrieval time, as-of time, units, currency, quality, warnings, and limitations. Never invent a missing figure.
+
+Use SEC tools only for a U.S. REIT with a CIK.
+
+Refuse a fundamental conclusion for a Brazilian FII when sourced user evidence is unavailable or insufficient.
 
 ## Analyze in order
 
