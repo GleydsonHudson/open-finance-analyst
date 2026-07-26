@@ -16,11 +16,11 @@ type FileCacheOptions = {
   directory: string;
 };
 
-const SECRET_PARAMETER = /(api[_-]?key|authorization|password|secret|token)/i;
+const SENSITIVE_PARAMETER = /(credential|cookie|session|auth|token|secret|password|key)/i;
 
 function canonicalize(value: unknown, key = ""): unknown {
-  if (SECRET_PARAMETER.test(key)) {
-    throw new Error("Cache parameters must not include secrets");
+  if (SENSITIVE_PARAMETER.test(key)) {
+    throw new Error("Cache parameters must not include sensitive values");
   }
 
   if (Array.isArray(value)) {
@@ -33,6 +33,10 @@ function canonicalize(value: unknown, key = ""): unknown {
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([entryKey, entryValue]) => [entryKey, canonicalize(entryValue, entryKey)]),
     );
+  }
+
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error("Cache parameters must contain only finite numbers");
   }
 
   if (["string", "number", "boolean"].includes(typeof value) || value === null) {

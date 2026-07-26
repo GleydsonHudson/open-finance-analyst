@@ -45,6 +45,46 @@ describe("cache keys", () => {
       }),
     ).toBe(key);
   });
+
+  it("keeps null cacheable but rejects every non-finite number", () => {
+    expect(createCacheKey("fred", "/series/observations", { value: null })).toMatch(/^[a-f0-9]{64}$/);
+
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => createCacheKey("fred", "/series/observations", { value })).toThrow(
+        "Cache parameters must contain only finite numbers",
+      );
+    }
+  });
+
+  it("rejects sensitive parameter names at every nesting level", () => {
+    const parameters = [
+      { request: { credentials: "private" } },
+      { request: [{ cookie: "private" }] },
+      { request: { sessionId: "private" } },
+      { request: [{ googleApplicationCredentials: "private" }] },
+      { request: { authorization: "private" } },
+      { request: [{ apiKey: "private" }] },
+    ];
+
+    for (const parameter of parameters) {
+      expect(() => createCacheKey("fred", "/series/observations", parameter)).toThrow(
+        "Cache parameters must not include sensitive values",
+      );
+    }
+  });
+
+  it("canonically hashes nested ordinary parameters", () => {
+    const key = createCacheKey("fred", "/series/observations", {
+      query: { frequency: "monthly", filters: [{ units: "pc1", series_id: "CPI" }] },
+      page: 2,
+    });
+
+    const expected = createHash("sha256")
+      .update('fred\n/series/observations\n{"page":2,"query":{"filters":[{"series_id":"CPI","units":"pc1"}],"frequency":"monthly"}}')
+      .digest("hex");
+
+    expect(key).toBe(expected);
+  });
 });
 
 describe("FileCache", () => {
