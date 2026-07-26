@@ -97,13 +97,18 @@ def encode_response(response: Response) -> bytes:
         encoded = json.dumps(response, allow_nan=False, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError):
         encoded = json.dumps(
-            _error(response.get("id"), "INTERNAL_ERROR", "Python analytics worker failed"),
+            _error(None, "INTERNAL_ERROR", "Python analytics worker failed"),
             separators=(",", ":"),
         ).encode("utf-8")
 
     if len(encoded) > MAX_MESSAGE_BYTES:
         encoded = json.dumps(
-            _error(response.get("id"), "MESSAGE_TOO_LARGE", "Python analytics response is too large"),
+            _error(None, "MESSAGE_TOO_LARGE", "Python analytics response is too large"),
             separators=(",", ":"),
         ).encode("utf-8")
+    if len(encoded) > MAX_MESSAGE_BYTES:
+        encoded = (
+            b'{"id":null,"ok":false,"error":{"code":"MESSAGE_TOO_LARGE",'
+            b'"message":"Response too large"}}'
+        )
     return encoded

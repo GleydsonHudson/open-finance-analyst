@@ -91,3 +91,18 @@ def test_worker_bounds_oversized_input_without_losing_the_next_message():
     assert len(responses) == 2
     assert responses[0]["error"]["code"] == "MESSAGE_TOO_LARGE"
     assert responses[1] == {"id": "next", "ok": True, "result": {"python": True}}
+
+
+def test_worker_bounds_error_response_when_request_id_is_near_the_input_limit():
+    identifier = "i" * (MAX_MESSAGE_BYTES - 100)
+    request = json.dumps({"id": identifier, "method": "unknown", "params": {}}).encode()
+    assert len(request) <= MAX_MESSAGE_BYTES
+
+    completed = run_worker(request + b"\n")
+
+    lines = completed.stdout.splitlines()
+    assert len(lines) == 1
+    assert len(lines[0]) <= MAX_MESSAGE_BYTES
+    response = json.loads(lines[0])
+    assert response["ok"] is False
+    assert response["error"]["code"] == "MESSAGE_TOO_LARGE"

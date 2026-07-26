@@ -109,6 +109,38 @@ describe("PythonAnalyticsClient", () => {
     });
   });
 
+  it("ignores delayed callbacks from a timed-out worker after an immediate restart", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "open-finance-python-generation-"));
+    temporaryDirectories.push(directory);
+    const counter = join(directory, "worker-count");
+    const script = `
+      const fs = require("node:fs");
+      const readline = require("node:readline");
+      const counter = ${JSON.stringify(counter)};
+      const generation = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) + 1 : 1;
+      fs.writeFileSync(counter, String(generation));
+      if (generation === 1) {
+        process.on("SIGTERM", () => setTimeout(() => process.exit(0), 30));
+        setInterval(() => {}, 1000);
+      } else {
+        const lines = readline.createInterface({ input: process.stdin });
+        lines.on("line", (line) => {
+          const request = JSON.parse(line);
+          setTimeout(() => {
+            process.stdout.write(JSON.stringify({ id: request.id, ok: true, result: { generation } }) + "\\n");
+          }, 70);
+        });
+      }
+    `;
+    const client = createClient(script, 250);
+
+    const timedOut = await client.call("health", {});
+    const restarted = await client.call("health", {});
+
+    expect(timedOut).toMatchObject({ ok: false, error: { code: "PYTHON_TIMEOUT" } });
+    expect(restarted).toMatchObject({ ok: true, result: { generation: 2 } });
+  });
+
   it("rejects non-finite request values before starting Python", async () => {
     const client = createClient("setInterval(() => {}, 1000);");
 

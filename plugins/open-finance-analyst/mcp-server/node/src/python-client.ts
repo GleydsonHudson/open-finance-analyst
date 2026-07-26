@@ -26,8 +26,15 @@ export type PythonAnalyticsClientOptions = {
 };
 
 type PendingCall = {
+  generation: number;
   resolve: (response: PythonAnalyticsResponse) => void;
   timer: NodeJS.Timeout;
+};
+
+type WorkerHandle = {
+  buffer: Buffer;
+  child: ChildProcessWithoutNullStreams;
+  generation: number;
 };
 
 function errorResponse(id: string, code: string, message: string): PythonAnalyticsResponse {
@@ -88,10 +95,11 @@ export class PythonAnalyticsClient {
   readonly #timeoutMs: number;
   readonly #onDiagnostic?: (message: string) => void;
   readonly #pending = new Map<string, PendingCall>();
-  #child?: ChildProcessWithoutNullStreams;
-  #starting?: Promise<ChildProcessWithoutNullStreams>;
-  #buffer = Buffer.alloc(0);
+  #current?: WorkerHandle;
+  #starting?: Promise<WorkerHandle>;
+  #startingGeneration?: number;
   #nextId = 0;
+  #nextGeneration = 0;
   #closed = false;
 
   constructor(options: PythonAnalyticsClientOptions = {}) {
@@ -138,28 +146,33 @@ export class PythonAnalyticsClient {
       return errorResponse(id, "INVALID_REQUEST", "Python analytics request is invalid");
     }
 
-    let child: ChildProcessWithoutNullStreams;
+    let worker: WorkerHandle;
     try {
-      child = await this.#start();
+      worker = await this.#start();
     } catch {
+      return errorResponse(id, "PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+    }
+    if (this.#current !== worker) {
       return errorResponse(id, "PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
     }
 
     return new Promise<PythonAnalyticsResponse>((resolveCall) => {
       const timer = setTimeout(() => {
+        const pending = this.#pending.get(id);
+        if (!pending || pending.generation !== worker.generation) return;
         this.#pending.delete(id);
         resolveCall(errorResponse(id, "PYTHON_TIMEOUT", "Python analytics worker timed out"));
-        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable", worker);
       }, this.#timeoutMs);
-      this.#pending.set(id, { resolve: resolveCall, timer });
-      child.stdin.write(`${line}\n`, (error) => {
+      this.#pending.set(id, { generation: worker.generation, resolve: resolveCall, timer });
+      worker.child.stdin.write(`${line}\n`, (error) => {
         if (!error) return;
         const pending = this.#pending.get(id);
-        if (!pending) return;
+        if (!pending || pending.generation !== worker.generation) return;
         clearTimeout(pending.timer);
         this.#pending.delete(id);
         pending.resolve(errorResponse(id, "PYTHON_UNAVAILABLE", "Python analytics worker is unavailable"));
-        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable", worker);
       });
     });
   }
@@ -169,71 +182,82 @@ export class PythonAnalyticsClient {
     this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
   }
 
-  #start(): Promise<ChildProcessWithoutNullStreams> {
-    if (this.#child) return Promise.resolve(this.#child);
+  #start(): Promise<WorkerHandle> {
+    if (this.#current) return Promise.resolve(this.#current);
     if (this.#starting) return this.#starting;
 
-    const starting = new Promise<ChildProcessWithoutNullStreams>((resolveStart, rejectStart) => {
+    const generation = ++this.#nextGeneration;
+    const starting = new Promise<WorkerHandle>((resolveStart, rejectStart) => {
       const child = spawn(this.#command, this.#args, {
         cwd: this.#cwd,
         env: this.#env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
-      this.#child = child;
+      const worker = { buffer: Buffer.alloc(0), child, generation };
+      this.#current = worker;
       child.stdin.on("error", () => {
-        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable", worker);
       });
-      child.stdout.on("data", (chunk: Buffer) => this.#receive(chunk));
-      child.stderr.on("data", (chunk: Buffer) => this.#onDiagnostic?.(chunk.toString("utf8", 0, 4_096)));
-      child.once("spawn", () => resolveStart(child));
+      child.stdout.on("data", (chunk: Buffer) => this.#receive(worker, chunk));
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (this.#current === worker) {
+          this.#onDiagnostic?.(chunk.toString("utf8", 0, 4_096));
+        }
+      });
+      child.once("spawn", () => resolveStart(worker));
       child.once("error", () => {
         rejectStart(new Error("Python worker unavailable"));
-        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+        this.#terminate("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable", worker);
       });
       child.once("exit", () => {
-        if (this.#child === child) this.#child = undefined;
-        this.#starting = undefined;
-        this.#resolvePending("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable");
+        if (this.#current !== worker) return;
+        this.#current = undefined;
+        this.#resolvePending("PYTHON_UNAVAILABLE", "Python analytics worker is unavailable", generation);
       });
     }).finally(() => {
-      this.#starting = undefined;
+      if (this.#startingGeneration === generation) {
+        this.#starting = undefined;
+        this.#startingGeneration = undefined;
+      }
     });
     this.#starting = starting;
+    this.#startingGeneration = generation;
     return starting;
   }
 
-  #receive(chunk: Buffer): void {
+  #receive(worker: WorkerHandle, chunk: Buffer): void {
+    if (this.#current !== worker) return;
     let offset = 0;
     while (offset < chunk.length) {
       const newline = chunk.indexOf(0x0a, offset);
       const end = newline === -1 ? chunk.length : newline;
       const segment = chunk.subarray(offset, end);
-      if (this.#buffer.length + segment.length > MAX_MESSAGE_BYTES) {
-        this.#protocolFailure();
+      if (worker.buffer.length + segment.length > MAX_MESSAGE_BYTES) {
+        this.#protocolFailure(worker);
         return;
       }
-      this.#buffer = Buffer.concat([this.#buffer, segment]);
+      worker.buffer = Buffer.concat([worker.buffer, segment]);
       if (newline === -1) return;
 
-      const payload = this.#buffer;
-      this.#buffer = Buffer.alloc(0);
+      const payload = worker.buffer;
+      worker.buffer = Buffer.alloc(0);
       offset = newline + 1;
       let parsed: unknown;
       try {
         parsed = JSON.parse(payload.toString("utf8"));
       } catch {
-        this.#protocolFailure();
+        this.#protocolFailure(worker);
         return;
       }
       const response = validateResponse(parsed);
       if (!response) {
-        this.#protocolFailure();
+        this.#protocolFailure(worker);
         return;
       }
       const pending = this.#pending.get(response.id);
-      if (!pending) {
-        this.#protocolFailure();
+      if (!pending || pending.generation !== worker.generation) {
+        this.#protocolFailure(worker);
         return;
       }
       clearTimeout(pending.timer);
@@ -242,23 +266,31 @@ export class PythonAnalyticsClient {
     }
   }
 
-  #protocolFailure(): void {
-    this.#terminate("PYTHON_PROTOCOL_ERROR", "Python analytics worker returned an invalid response");
+  #protocolFailure(worker: WorkerHandle): void {
+    this.#terminate(
+      "PYTHON_PROTOCOL_ERROR",
+      "Python analytics worker returned an invalid response",
+      worker,
+    );
   }
 
-  #terminate(code: string, message: string): void {
-    const child = this.#child;
-    this.#child = undefined;
-    this.#buffer = Buffer.alloc(0);
-    this.#resolvePending(code, message);
-    if (child && child.exitCode === null && child.signalCode === null) child.kill();
+  #terminate(code: string, message: string, worker = this.#current): void {
+    if (!worker) {
+      this.#resolvePending(code, message);
+      return;
+    }
+    if (this.#current !== worker) return;
+    this.#current = undefined;
+    this.#resolvePending(code, message, worker.generation);
+    if (worker.child.exitCode === null && worker.child.signalCode === null) worker.child.kill();
   }
 
-  #resolvePending(code: string, message: string): void {
+  #resolvePending(code: string, message: string, generation?: number): void {
     for (const [id, pending] of this.#pending) {
+      if (generation !== undefined && pending.generation !== generation) continue;
       clearTimeout(pending.timer);
       pending.resolve(errorResponse(id, code, message));
+      this.#pending.delete(id);
     }
-    this.#pending.clear();
   }
 }
