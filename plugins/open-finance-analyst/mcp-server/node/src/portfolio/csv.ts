@@ -82,19 +82,37 @@ function parseCsv(text: string): string[][] {
   const first = text.split(/\r?\n/, 1)[0] ?? "";
   const delimiter = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ";" : ",";
   const rows: string[][] = [];
-  let row: string[] = [], cell = "", quoted = false;
+  let row: string[] = [], cell = "";
+  let state: "unquoted" | "quoted" | "after-quote" = "unquoted";
   for (let index = 0; index <= text.length; index += 1) {
     const char = text[index];
-    if (quoted && char === '"' && text[index + 1] === '"') { cell += '"'; index += 1; }
-    else if (char === '"') quoted = !quoted;
-    else if (!quoted && (char === delimiter || char === "\n" || char === "\r" || char === undefined)) {
-      row.push(cell); cell = "";
-      if (char === delimiter) continue;
-      if (char === "\r" && text[index + 1] === "\n") index += 1;
-      rows.push(row); row = [];
-    } else cell += char;
+    if (state === "quoted") {
+      if (char === undefined) throw new Error("CSV contains an unterminated quote");
+      if (char === '"') state = "after-quote";
+      else cell += char;
+      continue;
+    }
+    if (state === "after-quote" && char === '"') {
+      cell += '"';
+      state = "quoted";
+      continue;
+    }
+    if (char === '"') {
+      if (state !== "unquoted" || cell !== "") throw new Error("CSV contains malformed quote placement");
+      state = "quoted";
+      continue;
+    }
+    const boundary = char === delimiter || char === "\n" || char === "\r" || char === undefined;
+    if (state === "after-quote" && !boundary) throw new Error("CSV contains text after a closing quote");
+    if (!boundary) {
+      cell += char;
+      continue;
+    }
+    row.push(cell); cell = ""; state = "unquoted";
+    if (char === delimiter) continue;
+    if (char === "\r" && text[index + 1] === "\n") index += 1;
+    rows.push(row); row = [];
   }
-  if (quoted) throw new Error("CSV contains an unterminated quote");
   return rows;
 }
 

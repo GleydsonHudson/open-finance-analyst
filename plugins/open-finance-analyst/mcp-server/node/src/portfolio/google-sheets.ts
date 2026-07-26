@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AppConfig } from "../config.js";
 import { PortfolioSchema, type Portfolio } from "../contracts.js";
-import type { FetchLike } from "../providers/http.js";
+import { readBoundedResponseBody, type FetchLike } from "../providers/http.js";
 import { parsePortfolioRows } from "./csv.js";
 
 export type GoogleAuth =
@@ -24,8 +24,11 @@ type GoogleSheetsOptions = {
   config: Pick<AppConfig, "googleSheetsWriteEnabled">;
   fetch: FetchLike;
   isCurrentInteractionToken: (token: string) => boolean;
+  timeoutMs?: number;
 };
 
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_TIMEOUT_MS = 10_000;
 const ValuesSchema = z.object({ values: z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))) });
 const UpdateSchema = z.object({ updatedRows: z.number().int().nonnegative().default(0) });
 
@@ -34,12 +37,14 @@ export class GoogleSheetsPortfolio {
   readonly #config: Pick<AppConfig, "googleSheetsWriteEnabled">;
   readonly #fetch: FetchLike;
   readonly #isCurrentInteractionToken: (token: string) => boolean;
+  readonly #timeoutMs: number;
 
   constructor(options: GoogleSheetsOptions) {
     this.#auth = options.auth;
     this.#config = options.config;
     this.#fetch = options.fetch;
     this.#isCurrentInteractionToken = options.isCurrentInteractionToken;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   async readPositions(input: SheetReadInput): Promise<Portfolio> {
@@ -78,31 +83,43 @@ export class GoogleSheetsPortfolio {
     if (!spreadsheetId || !range) throw new Error("Spreadsheet id and range are required");
     const query = method === "GET" ? "majorDimension=ROWS" : "valueInputOption=RAW";
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?${query}`;
-    const response = await this.#fetch(url, {
-      method,
-      headers: {
-        authorization: `Bearer ${this.#auth.accessToken}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error("Google Sheets request failed");
-    }
-    const declaredLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > 10 * 1024 * 1024) {
-      await response.body?.cancel();
-      throw new Error("Google Sheets response exceeds the 10 MiB limit");
-    }
-    const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > 10 * 1024 * 1024) {
-      throw new Error("Google Sheets response exceeds the 10 MiB limit");
-    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.#timeoutMs);
     try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      throw new Error("Google Sheets returned invalid JSON");
+      const response = await this.#fetch(url, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.#auth.accessToken}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        signal: controller.signal,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Google Sheets request failed");
+      }
+      const declaredLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+        await response.body?.cancel();
+        throw new Error("Google Sheets response exceeds the 10 MiB limit");
+      }
+      const text = await readBoundedResponseBody(response, {
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+        responseTooLargeError: () => new Error("Google Sheets response exceeds the 10 MiB limit"),
+        signal: controller.signal,
+        timeoutError: () => new Error("Google Sheets request timed out"),
+      });
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new Error("Google Sheets returned invalid JSON");
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) throw new Error("Google Sheets request timed out", { cause });
+      throw cause;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

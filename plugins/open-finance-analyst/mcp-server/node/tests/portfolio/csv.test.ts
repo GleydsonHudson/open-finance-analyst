@@ -37,4 +37,11 @@ describe("CSV portfolio ingestion", () => {
 
     expect(() => parseCsvPortfolio(csv, { baseCurrency: "EUR" })).toThrow(/symbol/i);
   });
+
+  it.each([
+    'symbol,quantity,currency\nBRK""B,2,USD',
+    'symbol,quantity,currency\n"BRK"B,2,USD',
+  ])("rejects malformed quote placement in %s", (csv) => {
+    expect(() => parseCsvPortfolio(csv, { baseCurrency: "EUR" })).toThrow(/quote/i);
+  });
 });

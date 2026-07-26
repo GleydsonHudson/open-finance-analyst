@@ -66,6 +66,62 @@ describe("Google Sheets portfolio integration", () => {
     });
   });
 
+  it("cancels a streamed response without Content-Length as soon as it exceeds 10 MiB", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(new Uint8Array(6 * 1024 * 1024));
+        else if (pulls === 2) controller.enqueue(new Uint8Array(5 * 1024 * 1024));
+        else {
+          controller.enqueue(Uint8Array.of(0));
+          controller.close();
+        }
+      },
+    }, { highWaterMark: 0 });
+    const response = new Response(body, { status: 200 });
+    const sheets = createSheets(async () => response);
+
+    expect(response.headers.get("content-length")).toBeNull();
+    await expect(
+      sheets.readPositions({ spreadsheetId: "sheet-id", range: "Holdings!A1:C2", baseCurrency: "EUR" }),
+    ).rejects.toThrow(/10 MiB/i);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
+  });
+
+  it("keeps the timeout active while a response body stalls", async () => {
+    let cancelled = false;
+    let requestSignal: AbortSignal | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+      },
+    });
+    const sheets = createSheets(async (_input, init) => {
+      requestSignal = init?.signal ?? undefined;
+      return new Response(body, { status: 200 });
+    }, { timeoutMs: 10 });
+
+    const outcome = await Promise.race([
+      sheets.readPositions({ spreadsheetId: "sheet-id", range: "Holdings!A1:C2", baseCurrency: "EUR" })
+        .catch((error: unknown) => error),
+      new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 50)),
+    ]);
+
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toMatch(/timed out/i);
+    expect(requestSignal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+  });
+
   it("blocks Sheets writes without approval before making a request", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const sheets = createSheets(fetchImpl);

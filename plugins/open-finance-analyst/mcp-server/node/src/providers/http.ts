@@ -22,6 +22,74 @@ type HttpClientOptions = {
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
+type BoundedResponseBodyOptions = {
+  maxResponseBytes: number;
+  responseTooLargeError: () => Error;
+  signal: AbortSignal;
+  timeoutError: () => Error;
+};
+
+export async function readBoundedResponseBody(
+  response: Response,
+  { maxResponseBytes, responseTooLargeError, signal, timeoutError }: BoundedResponseBodyOptions,
+): Promise<string> {
+  if (response.body === null) return "";
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let rejectOnAbort: ((reason: Error) => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectOnAbort = reject;
+  });
+  const onAbort = () => {
+    rejectOnAbort?.(timeoutError());
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  if (signal.aborted) {
+    signal.removeEventListener("abort", onAbort);
+    try {
+      await reader.cancel();
+    } catch {
+      // Cancellation failure must not mask the already-established timeout.
+    } finally {
+      reader.releaseLock();
+    }
+    throw timeoutError();
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await Promise.race([reader.read(), aborted]);
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxResponseBytes) {
+        const error = responseTooLargeError();
+        try {
+          await reader.cancel();
+        } catch {
+          // Cancellation failure must not replace the bounded-read error.
+        }
+        throw error;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 function retryDelay(response: Response, attempt: number): number {
   const retryAfter = Number(response.headers.get("retry-after"));
   if (Number.isFinite(retryAfter) && retryAfter >= 0) {
@@ -131,68 +199,22 @@ export class HttpClient {
       }
 
       try {
-        return await this.readBoundedBody(response, controller.signal);
+        return await readBoundedResponseBody(response, {
+          maxResponseBytes: this.#maxResponseBytes,
+          responseTooLargeError: () => new ProviderError({
+            provider: this.#provider,
+            code: "response_too_large",
+            retryable: false,
+          }),
+          signal: controller.signal,
+          timeoutError: () => new ProviderError({ provider: this.#provider, code: "timeout", retryable: true }),
+        });
       } finally {
         clearTimeout(timeout);
       }
     }
 
     throw new ProviderError({ provider: this.#provider, code: "upstream_unavailable", retryable: true });
-  }
-
-  private async readBoundedBody(response: Response, signal: AbortSignal): Promise<string> {
-    if (response.body === null) {
-      return "";
-    }
-
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    let rejectOnAbort: ((reason: ProviderError) => void) | undefined;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      rejectOnAbort = reject;
-    });
-    const onAbort = () => {
-      rejectOnAbort?.(new ProviderError({ provider: this.#provider, code: "timeout", retryable: true }));
-      void reader.cancel().catch(() => undefined);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    if (signal.aborted) {
-      signal.removeEventListener("abort", onAbort);
-      try {
-        await reader.cancel();
-      } catch {
-        // Cancellation failure must not mask the already-established timeout.
-      } finally {
-        reader.releaseLock();
-      }
-      throw new ProviderError({ provider: this.#provider, code: "timeout", retryable: true });
-    }
-
-    try {
-      while (true) {
-        const { done, value } = await Promise.race([reader.read(), aborted]);
-        if (done) break;
-        totalBytes += value.byteLength;
-        if (totalBytes > this.#maxResponseBytes) {
-          await reader.cancel();
-          throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
-        }
-        chunks.push(value);
-      }
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      reader.releaseLock();
-    }
-
-    const bytes = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return new TextDecoder().decode(bytes);
   }
 
   private async waitForRateLimit(): Promise<void> {
