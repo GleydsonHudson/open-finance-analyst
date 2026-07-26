@@ -111,4 +111,44 @@ describe("shared finance contracts", () => {
       expect((thrown as Error).message).not.toContain(unsafeIdentifier);
     }
   });
+
+  it("rejects hostile non-string identifiers before they can be interpolated", () => {
+    const rawCredential = "token=secret-987";
+    const createHostileIdentifier = () => {
+      let conversions = 0;
+      return {
+        toString() {
+          conversions += 1;
+          return conversions === 1 ? "example" : rawCredential;
+        },
+      };
+    };
+    const unsafeOptions = [
+      {
+        provider: createHostileIdentifier(),
+        code: "timeout",
+        retryable: false,
+      },
+      {
+        provider: "example",
+        code: createHostileIdentifier(),
+        retryable: false,
+      },
+    ] as unknown as ProviderErrorOptions[];
+
+    for (const options of unsafeOptions) {
+      let thrown: unknown;
+      try {
+        new ProviderError(options);
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toBe(
+        "ProviderError requires safe provider and code identifiers",
+      );
+      expect((thrown as Error).message).not.toContain(rawCredential);
+    }
+  });
 });

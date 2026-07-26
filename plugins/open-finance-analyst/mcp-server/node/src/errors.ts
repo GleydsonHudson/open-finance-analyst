@@ -8,7 +8,12 @@ export type ProviderErrorOptions = {
 const SAFE_IDENTIFIER = /^[a-z][a-z0-9_-]{0,63}$/;
 
 function createSafeMessage(provider: string, code: string): string {
-  if (!SAFE_IDENTIFIER.test(provider) || !SAFE_IDENTIFIER.test(code)) {
+  if (
+    typeof provider !== "string" ||
+    typeof code !== "string" ||
+    !SAFE_IDENTIFIER.test(provider) ||
+    !SAFE_IDENTIFIER.test(code)
+  ) {
     throw new Error("ProviderError requires safe provider and code identifiers");
   }
 
