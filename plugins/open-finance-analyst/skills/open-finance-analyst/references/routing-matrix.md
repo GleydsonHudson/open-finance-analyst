@@ -30,6 +30,8 @@ Match the request against these rules and preserve route order. Apply a `precede
     {
       "skill": "analyze-public-bonds",
       "matchAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "objectMarkers": ["tesouro", "treasury", "sovereign bond"],
+      "deliverableMarkers": ["price", "yield", "yield shock", "inflation sensitivity", "duration", "convexity"],
       "tools": ["finance_bond_analysis", "finance_macro_series", "finance_market_history"],
       "materialInputs": [
         {"field": "asset", "when": "always"},
@@ -42,6 +44,8 @@ Match the request against these rules and preserve route order. Apply a `precede
     {
       "skill": "analyze-financial-risk",
       "matchAny": ["stress", "risk", "drawdown", "correlation", "value at risk"],
+      "objectMarkers": ["portfolio", "equity portfolio", "stock portfolio", "equity sleeve"],
+      "deliverableMarkers": ["stress", "risk", "drawdown", "correlation", "value at risk"],
       "tools": ["finance_market_history", "finance_portfolio_analysis", "finance_risk_metrics"],
       "materialInputs": [
         {"field": "asset", "when": "always"},
@@ -118,14 +122,20 @@ Match the request against these rules and preserve route order. Apply a `precede
     {
       "primary": "analyze-public-bonds",
       "whenAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
-      "unlessAny": ["stress", "correlation", "separately"],
-      "suppresses": ["analyze-financial-risk", "analyze-macroeconomics"]
+      "requiresObjectRoutes": ["analyze-public-bonds"],
+      "unlessObjectRoutes": ["analyze-financial-risk"],
+      "suppresses": ["analyze-financial-risk"]
+    },
+    {
+      "primary": "analyze-public-bonds",
+      "whenAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "requiresObjectRoutes": ["analyze-public-bonds"],
+      "suppresses": ["analyze-macroeconomics"]
     },
     {
       "primary": "analyze-financial-risk",
       "whenAny": ["stress", "correlation"],
-      "requiresAny": ["portfolio", "normalize holdings", "import portfolio"],
-      "unlessAny": ["separately"],
+      "requiresMatchedRoutes": ["analyze-portfolio", "analyze-financial-risk"],
       "suppresses": ["analyze-public-bonds", "analyze-macroeconomics"]
     },
     {

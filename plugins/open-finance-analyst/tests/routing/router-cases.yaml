@@ -59,6 +59,20 @@
     "precedence_required": true
   },
   {
+    "request": "Stress a Treasury price for a 100 bp yield shock",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
+    "request": "Run a one percentage point yield stress on a Treasury price",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
     "request": "Configure the optional Python analytics environment",
     "provided_fields": ["objective"],
     "expected_skills": ["setup-finance-data"],
@@ -98,6 +112,18 @@
   },
   {
     "request": "Analyze Treasury duration and separately calculate correlation for my equity portfolio",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds", "analyze-financial-risk"],
+    "expected_questions": []
+  },
+  {
+    "request": "Analyze Treasury duration and calculate correlation for my equity portfolio",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds", "analyze-financial-risk"],
+    "expected_questions": []
+  },
+  {
+    "request": "Review Treasury duration and calculate correlation for my stock portfolio",
     "provided_fields": ["asset", "objective", "as-of date", "base currency"],
     "expected_skills": ["analyze-public-bonds", "analyze-financial-risk"],
     "expected_questions": []

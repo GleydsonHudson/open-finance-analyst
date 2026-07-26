@@ -47,12 +47,16 @@ function selectRoutes(config, request) {
   const normalized = request.toLowerCase();
   const matching = config.routes.filter(({ matchAny }) => matchAny.some((term) => normalized.includes(term)));
   const matchedSkills = new Set(matching.map(({ skill }) => skill));
+  const objectMatchedSkills = new Set(
+    matching.filter(({ objectMarkers = [] }) => objectMarkers.some((term) => normalized.includes(term))).map(({ skill }) => skill),
+  );
   const suppressed = new Set();
   for (const rule of config.precedence) {
     const applies = matchedSkills.has(rule.primary)
       && rule.whenAny.some((term) => normalized.includes(term))
-      && (!rule.requiresAny || rule.requiresAny.some((term) => normalized.includes(term)))
-      && (!rule.unlessAny || !rule.unlessAny.some((term) => normalized.includes(term)));
+      && (!rule.requiresMatchedRoutes || rule.requiresMatchedRoutes.every((skill) => matchedSkills.has(skill)))
+      && (!rule.requiresObjectRoutes || rule.requiresObjectRoutes.every((skill) => objectMatchedSkills.has(skill)))
+      && (!rule.unlessObjectRoutes || !rule.unlessObjectRoutes.some((skill) => objectMatchedSkills.has(skill)));
     if (applies) {
       for (const skill of rule.suppresses) {
         if (matchedSkills.has(skill)) suppressed.add(skill);
@@ -105,9 +109,9 @@ test("fails overlap cases when primary-deliverable precedence is removed", () =>
 test("requires bond-specific precedence without suppressing portfolio risk handoff", () => {
   const config = loadRoutingConfig();
   const cases = JSON.parse(readFileSync(casesPath, "utf8"));
-  const bondRule = config.precedence.find(({ primary }) => primary === "analyze-public-bonds");
-  assert.ok(bondRule, "missing bond-specific precedence");
-  const mutated = { ...config, precedence: config.precedence.filter((rule) => rule !== bondRule) };
+  const bondRules = config.precedence.filter(({ primary }) => primary === "analyze-public-bonds");
+  assert.ok(bondRules.length > 0, "missing bond-specific precedence");
+  const mutated = { ...config, precedence: config.precedence.filter((rule) => !bondRules.includes(rule)) };
   for (const fixture of cases.filter(({ request }) => /Tesouro IPCA inflation sensitivity|Treasury interest rate risk/u.test(request))) {
     assert.notDeepEqual(selectRoutes(mutated, fixture.request), fixture.expected_skills, fixture.request);
   }
@@ -115,24 +119,30 @@ test("requires bond-specific precedence without suppressing portfolio risk hando
   assert.deepEqual(selectRoutes(config, genuineMulti.request), ["analyze-portfolio", "analyze-financial-risk"]);
 });
 
-test("rejects bond precedence mutations that erase distinct portfolio risk deliverables", () => {
+test("rejects removal of object-aware bond precedence", () => {
   const config = loadRoutingConfig();
   const cases = JSON.parse(readFileSync(casesPath, "utf8"));
-  const bondRule = config.precedence.find(({ primary }) => primary === "analyze-public-bonds");
+  const bondRule = config.precedence.find(({ primary, suppresses }) => primary === "analyze-public-bonds" && suppresses.includes("analyze-financial-risk"));
   const portfolioRiskRule = config.precedence.find(({ primary, suppresses }) => primary === "analyze-financial-risk" && suppresses.includes("analyze-public-bonds"));
-  assert.ok(bondRule?.unlessAny, "bond precedence must preserve distinct risk deliverables");
+  const bondRoute = config.routes.find(({ skill }) => skill === "analyze-public-bonds");
+  const riskRoute = config.routes.find(({ skill }) => skill === "analyze-financial-risk");
+  assert.deepEqual(bondRoute.objectMarkers, ["tesouro", "treasury", "sovereign bond"]);
+  assert.deepEqual(riskRoute.objectMarkers, ["portfolio", "equity portfolio", "stock portfolio", "equity sleeve"]);
+  assert.ok(bondRoute.deliverableMarkers.includes("yield shock"));
+  assert.ok(riskRoute.deliverableMarkers.includes("correlation"));
+  assert.deepEqual(bondRule?.unlessObjectRoutes, ["analyze-financial-risk"]);
   assert.ok(portfolioRiskRule, "portfolio risk precedence must suppress incidental bond matches");
-  const withoutBondException = {
+  const withoutObjectAwareness = {
     ...config,
-    precedence: config.precedence.map((rule) => rule === bondRule ? { ...rule, unlessAny: [] } : rule),
+    precedence: config.precedence.map((rule) => rule === bondRule ? { ...rule, unlessObjectRoutes: [] } : rule),
   };
   const withoutPortfolioRisk = {
     ...config,
     precedence: config.precedence.filter((rule) => rule !== portfolioRiskRule),
   };
-  const separate = cases.find(({ request }) => request.includes("separately calculate correlation"));
+  const separate = cases.find(({ request }) => request === "Analyze Treasury duration and calculate correlation for my equity portfolio");
   const imported = cases.find(({ request }) => request.includes("Import my Treasury portfolio"));
-  assert.notDeepEqual(selectRoutes(withoutBondException, separate.request), separate.expected_skills);
+  assert.notDeepEqual(selectRoutes(withoutObjectAwareness, separate.request), separate.expected_skills);
   assert.notDeepEqual(selectRoutes(withoutPortfolioRisk, imported.request), imported.expected_skills);
 });
 
