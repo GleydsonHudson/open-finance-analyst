@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -23,6 +23,18 @@ const expectedTools = [
   "finance_risk_metrics",
   "finance_source_status",
   "finance_write_sheet",
+];
+const requiredSkills = [
+  "analyze-company",
+  "analyze-financial-risk",
+  "analyze-macroeconomics",
+  "analyze-portfolio",
+  "analyze-public-bonds",
+  "analyze-real-estate-funds",
+  "open-finance-analyst",
+  "research-financial-markets",
+  "screen-financial-assets",
+  "setup-finance-data",
 ];
 
 function requestedRoot(arguments_) {
@@ -48,10 +60,15 @@ async function readJson(path, label) {
   }
 }
 
-function relativeTarget(base, value, label) {
+function relativeTarget(root, base, value, label) {
   assert.equal(typeof value, "string", `${label} must be a string`);
   assert.equal(isAbsolute(value), false, `${label} must be relative`);
-  return resolve(base, value);
+  const target = resolve(base, value);
+  const fromRoot = relative(root, target);
+  if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    throw new Error(`${label} escapes the installation root`);
+  }
+  return target;
 }
 
 async function verifySkills(skillRoot) {
@@ -59,7 +76,12 @@ async function verifySkills(skillRoot) {
   const skillDirectories = entries.filter((entry) => entry.isDirectory()).sort((a, b) => (
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0
   ));
-  assert.ok(skillDirectories.length > 0, "Plugin must contain skills");
+  const skillNames = skillDirectories.map(({ name }) => name);
+  if (JSON.stringify(skillNames) !== JSON.stringify(requiredSkills)) {
+    const missing = requiredSkills.filter((name) => !skillNames.includes(name));
+    const unexpected = skillNames.filter((name) => !requiredSkills.includes(name));
+    throw new Error(`Plugin required skills mismatch; missing: ${missing.join(", ") || "none"}; unexpected: ${unexpected.join(", ") || "none"}`);
+  }
 
   for (const entry of skillDirectories) {
     const directory = join(skillRoot, entry.name);
@@ -101,25 +123,53 @@ function commandEnvironment(temporaryHome) {
   }).filter(([, value]) => typeof value === "string"));
 }
 
+function positiveTimeout(value, fallback) {
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 60_000 ? parsed : fallback;
+}
+
+async function waitForClose(close, milliseconds) {
+  let timer;
+  const timeout = new Promise((resolveTimeout) => {
+    timer = setTimeout(() => resolveTimeout(undefined), milliseconds);
+  });
+  try {
+    return await Promise.race([close, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function verifyClosedStdin(command, args, cwd, env) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
   let diagnostics = "";
   child.stderr.on("data", (chunk) => { diagnostics += chunk.toString("utf8"); });
-  const code = await new Promise((resolveExit, rejectExit) => {
-    const timeout = setTimeout(() => {
-      child.kill();
-      rejectExit(new Error("Bundled stdio MCP did not exit after closed stdin"));
-    }, 5_000);
-    child.once("error", (error) => {
-      clearTimeout(timeout);
-      rejectExit(error);
-    });
-    child.once("exit", (exitCode) => {
-      clearTimeout(timeout);
-      resolveExit(exitCode);
+  let closed = false;
+  const close = new Promise((resolveClose, rejectClose) => {
+    child.once("error", rejectClose);
+    child.once("close", (code, signal) => {
+      closed = true;
+      resolveClose({ code, signal });
     });
   });
-  assert.equal(code, 0, `Bundled stdio MCP closed-stdin probe failed: ${diagnostics}`);
+  const timeoutMs = positiveTimeout(process.env.OPEN_FINANCE_VERIFY_TIMEOUT_MS, 5_000);
+  const graceMs = positiveTimeout(process.env.OPEN_FINANCE_VERIFY_KILL_GRACE_MS, 250);
+  const first = await waitForClose(close, timeoutMs);
+  if (first !== undefined) {
+    assert.equal(first.code, 0, `Bundled stdio MCP closed-stdin probe failed: ${diagnostics}`);
+    return;
+  }
+
+  child.kill("SIGTERM");
+  await waitForClose(close, graceMs);
+  if (!closed) {
+    child.kill("SIGKILL");
+    await waitForClose(close, graceMs);
+  }
+  if (!closed) throw new Error(`Bundled stdio MCP could not be reaped after timeout: ${diagnostics}`);
+  await close;
+  throw new Error(`Bundled stdio MCP did not exit after closed stdin: ${diagnostics}`);
 }
 
 async function verifyServer(command, args, cwd, env) {
@@ -153,11 +203,11 @@ async function main() {
   assert.equal(marketplacePlugin.name, "open-finance-analyst");
   assert.equal(marketplacePlugin.source?.source, "local");
 
-  const pluginDirectory = relativeTarget(root, marketplacePlugin.source.path, "Marketplace plugin path");
+  const pluginDirectory = relativeTarget(root, root, marketplacePlugin.source.path, "Marketplace plugin path");
   const plugin = await readJson(join(pluginDirectory, ".codex-plugin", "plugin.json"), "Plugin manifest");
   assert.equal(plugin.name, "open-finance-analyst");
-  const skillRoot = relativeTarget(pluginDirectory, plugin.skills, "Plugin skills path");
-  const mcpManifestPath = relativeTarget(pluginDirectory, plugin.mcpServers, "Plugin MCP manifest path");
+  const skillRoot = relativeTarget(root, pluginDirectory, plugin.skills, "Plugin skills path");
+  const mcpManifestPath = relativeTarget(root, pluginDirectory, plugin.mcpServers, "Plugin MCP manifest path");
   const mcpManifest = await readJson(mcpManifestPath, "MCP manifest");
   const server = mcpManifest.mcpServers?.["open-finance-analyst"];
   assert.ok(server && server.command === "node" && Array.isArray(server.args), "Bundled MCP configuration is invalid");

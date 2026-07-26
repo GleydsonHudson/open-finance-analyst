@@ -10,14 +10,14 @@ test("spawned server retrieves an explicit World Bank macro fixture", async () =
       arguments: { source: "world-bank", indicator: "TEST.FIXTURE", country: "ZZ" },
     });
     const value = assertMaterial(result, {
-      sourceUrl: "https://api.worldbank.org/v2/country/ZZ/indicator/TEST.FIXTURE?format=json&per_page=1000",
-      provider: "world-bank",
+      sourceUrl: "https://fixtures.invalid/open-finance-analyst/macro/world-bank-recorded.json",
+      provider: "smoke-test-fixture",
       asOf: "2026-07-25",
-      quality: "verified",
-      warnings: [],
+      quality: "partial",
+      warnings: ["Recorded deterministic test fixture; not live World Bank data"],
       units: "TEST.FIXTURE",
       currency: null,
     });
     assert.deepEqual(value.data.observations.map(({ date }) => date), ["2025", "2024"]);
-  });
+  }, {}, { cacheFixtures: ["world-bank"] });
 });
