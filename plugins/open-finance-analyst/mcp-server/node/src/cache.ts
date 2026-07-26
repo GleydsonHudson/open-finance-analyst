@@ -16,10 +16,34 @@ type FileCacheOptions = {
   directory: string;
 };
 
-const SENSITIVE_PARAMETER = /(credential|cookie|session|auth|token|secret|password|key)/i;
+const SENSITIVE_PARAMETER_TOKENS = new Set([
+  "auth",
+  "authorization",
+  "cookie",
+  "credential",
+  "credentials",
+  "key",
+  "password",
+  "secret",
+  "session",
+  "token",
+]);
+
+function identifierTokens(identifier: string): string[] {
+  return identifier
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter((token) => token.length > 0)
+    .map((token) => token.toLowerCase());
+}
+
+function isSensitiveParameterName(name: string): boolean {
+  return identifierTokens(name).some((token) => SENSITIVE_PARAMETER_TOKENS.has(token));
+}
 
 function canonicalize(value: unknown, key = ""): unknown {
-  if (SENSITIVE_PARAMETER.test(key)) {
+  if (isSensitiveParameterName(key)) {
     throw new Error("Cache parameters must not include sensitive values");
   }
 

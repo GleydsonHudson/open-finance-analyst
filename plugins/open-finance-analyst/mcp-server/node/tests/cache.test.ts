@@ -64,6 +64,9 @@ describe("cache keys", () => {
       { request: [{ googleApplicationCredentials: "private" }] },
       { request: { authorization: "private" } },
       { request: [{ apiKey: "private" }] },
+      { request: { "access token": "private" } },
+      { request: [{ "client-secret": "private" }] },
+      { request: { password: "private" } },
     ];
 
     for (const parameter of parameters) {
@@ -71,6 +74,19 @@ describe("cache keys", () => {
         "Cache parameters must not include sensitive values",
       );
     }
+  });
+
+  it("allows ordinary identifiers that only contain sensitive token substrings", () => {
+    const parameters = {
+      author: "Gleydson",
+      keywords: ["finance"],
+      monkey: true,
+      nested: [{ keyboardLayout: "IT" }],
+      "ordinary.identifier": 1,
+    };
+
+    expect(() => createCacheKey("fred", "/series/observations", parameters)).not.toThrow();
+    expect(createCacheKey("fred", "/series/observations", parameters)).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it("canonically hashes nested ordinary parameters", () => {
