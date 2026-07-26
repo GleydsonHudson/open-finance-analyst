@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analyze Financial Risk"
+  short_description: "Measure and explain financial risk"
+  default_prompt: "Use $analyze-financial-risk to measure risk with explicit data and statistical conventions."

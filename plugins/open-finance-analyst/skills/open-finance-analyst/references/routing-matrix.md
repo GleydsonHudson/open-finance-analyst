@@ -35,7 +35,12 @@ Match the request against these rules and preserve route order. Apply a `precede
         {"field": "asset", "when": "always"},
         {"field": "objective", "when": "always"},
         {"field": "as-of date", "when": "always"},
-        {"field": "base currency", "when": "always"}
+        {"field": "base currency", "when": "always"},
+        {"field": "sample period", "whenAny": ["value at risk"]},
+        {"field": "frequency", "whenAny": ["value at risk"]},
+        {"field": "return convention", "whenAny": ["value at risk"]},
+        {"field": "benchmark", "whenAny": ["value at risk"]},
+        {"field": "confidence level", "whenAny": ["value at risk"]}
       ]
     },
     {

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analyze Portfolio"
+  short_description: "Analyze portfolio holdings and exposures"
+  default_prompt: "Use $analyze-portfolio to validate holdings and explain portfolio exposures in a declared base currency."

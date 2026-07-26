@@ -24,6 +24,22 @@ const contracts = {
     tools: ["finance_company_facts", "finance_market_history", "finance_source_status"],
     reference: "screen-contract.md",
   },
+  "analyze-portfolio": {
+    tools: ["finance_import_portfolio", "finance_market_history", "finance_portfolio_analysis", "finance_read_sheet", "finance_write_sheet"],
+    reference: "portfolio-contract.md",
+  },
+  "analyze-financial-risk": {
+    tools: ["finance_market_history", "finance_portfolio_analysis", "finance_risk_metrics"],
+    reference: "risk-conventions.md",
+  },
+  "analyze-public-bonds": {
+    tools: ["finance_bond_analysis", "finance_macro_series", "finance_market_history"],
+    reference: "bond-conventions.md",
+  },
+  "analyze-real-estate-funds": {
+    tools: ["finance_company_facts", "finance_filings", "finance_market_history"],
+    reference: "fii-reit-comparison.md",
+  },
 };
 
 function readSkill(name) {
@@ -110,7 +126,72 @@ function screenContractErrors(reference) {
   return errors;
 }
 
-test("creates all Task 10 specialist skills", () => {
+function contractRows(reference) {
+  return new Map(
+    [...reference.matchAll(/^\| ([^|]+) \| ([^|]+) \|$/gmu)]
+      .map((match) => [match[1].trim().toLowerCase(), match[2].trim()]),
+  );
+}
+
+function requiredRows(reference, requirements) {
+  const rows = contractRows(reference);
+  return [...requirements.entries()]
+    .filter(([field, treatment]) => !treatment.test(rows.get(field.toLowerCase()) ?? ""))
+    .map(([field]) => `field: ${field}`);
+}
+
+function portfolioContractErrors(reference) {
+  const errors = requiredRows(reference, new Map([
+    ["Base currency", /translate every position and total into one declared base currency/i],
+    ["Incomplete positions", /identify each incomplete position.*warn.*exclude.*separate subtotal/is],
+    ["Position provenance", /source, as-of date, units, currency, and quality/i],
+  ]));
+  if (!/do not infer missing quantities, prices, currencies, or identifiers/i.test(reference)) errors.push("no inferred holdings");
+  return errors;
+}
+
+function riskConventionErrors(reference) {
+  return requiredRows(reference, new Map([
+    ["Sample period", /start and end dates.*lookback/i],
+    ["Observation frequency", /daily, weekly, or monthly.*do not silently mix/i],
+    ["Return convention", /simple or log returns.*consistently/i],
+    ["Benchmark", /identifier, currency, and total-price treatment/i],
+    ["Confidence level", /numeric level.*tail convention/i],
+    ["Missing-data convention", /alignment and gap policy.*refuse/i],
+  ]));
+}
+
+function bondConventionErrors(reference) {
+  const errors = requiredRows(reference, new Map([
+    ["Day-count convention", /actual\/actual, actual\/365, actual\/360, or 30\/360/i],
+    ["Compounding convention", /frequency.*effective or nominal/i],
+    ["Accrued interest", /clean or dirty price.*settlement date/i],
+    ["Currency", /cash-flow, quote, and comparison currencies/i],
+    ["Tax residence", /user.*residence.*jurisdiction-specific/i],
+  ]));
+  for (const output of ["price", "yield", "duration", "convexity"]) {
+    if (!new RegExp(`^\\| ${output} \\|`, "mi").test(reference)) errors.push(`output: ${output}`);
+  }
+  if (!/do not state an after-tax result as certain/i.test(reference)) errors.push("tax certainty limit");
+  return errors;
+}
+
+function realEstateFundContractErrors(reference) {
+  const errors = requiredRows(reference, new Map([
+    ["FFO", /define.*reconcile.*reported/i],
+    ["AFFO", /define adjustments.*recurring/i],
+    ["Leverage", /define numerator and denominator.*currency/i],
+    ["Occupancy", /physical or economic.*period/i],
+    ["Tenant concentration", /largest tenants.*revenue or rent/i],
+    ["Debt maturity", /maturity ladder.*rate and refinancing/i],
+    ["Jurisdiction", /Brazilian FII.*U\.S\. REIT.*legal and accounting/i],
+    ["Currency", /BRL and USD.*translation date/i],
+    ["Tax caveat", /tax residence.*do not assert.*after-tax/i],
+  ]));
+  return errors;
+}
+
+test("creates all requested specialist skills", () => {
   const missing = Object.keys(contracts).filter((name) => !existsSync(join(skillRoot, name, "SKILL.md")));
   assert.deepEqual(missing, [], `missing Task 10 skills: ${missing.join(", ")}`);
 });
@@ -200,4 +281,62 @@ test("rejects a screen that ranks missing eligibility evidence last", () => {
     .replaceAll(/passed every eligibility filter/giu, "entered the universe");
   assert.match(screenContractErrors(rankedMissingFilter).join("\n"), /filter rank-last prohibition/);
   assert.match(screenContractErrors(rankingBeforeEligibility).join("\n"), /ranking eligibility gate/);
+});
+
+test("requires portfolio completeness warnings and position provenance", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-portfolio", "references", "portfolio-contract.md"), "utf8");
+  assert.deepEqual(portfolioContractErrors(reference), []);
+});
+
+test("rejects portfolio contracts that hide incomplete positions or base currency", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-portfolio", "references", "portfolio-contract.md"), "utf8");
+  const missingBase = reference.replace(/^\| Base currency \|.*\n/mu, "");
+  const hiddenIncomplete = reference.replace(/^\| Incomplete positions \|.*\n/mu, "| Incomplete positions | Include them silently in totals. |\n");
+  assert.match(portfolioContractErrors(missingBase).join("\n"), /field: base currency/i);
+  assert.match(portfolioContractErrors(hiddenIncomplete).join("\n"), /field: incomplete positions/i);
+});
+
+test("requires reproducible risk conventions", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-financial-risk", "references", "risk-conventions.md"), "utf8");
+  assert.deepEqual(riskConventionErrors(reference), []);
+});
+
+test("rejects incomplete or inconsistent risk conventions", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-financial-risk", "references", "risk-conventions.md"), "utf8");
+  const missingConfidence = reference.replace(/^\| Confidence level \|.*\n/mu, "");
+  const mixedFrequency = reference.replace(/^\| Observation frequency \|.*\n/mu, "| Observation frequency | Mix any available observations. |\n");
+  assert.match(riskConventionErrors(missingConfidence).join("\n"), /field: confidence level/i);
+  assert.match(riskConventionErrors(mixedFrequency).join("\n"), /field: observation frequency/i);
+});
+
+test("requires explicit sovereign bond conventions and bounded tax claims", () => {
+  const skill = readSkill("analyze-public-bonds");
+  const reference = readFileSync(join(skillRoot, "analyze-public-bonds", "references", "bond-conventions.md"), "utf8");
+  assert.match(skill, /Brazilian sovereigns/i);
+  assert.match(skill, /U\.S\. Treasuries/i);
+  assert.deepEqual(bondConventionErrors(reference), []);
+});
+
+test("rejects missing bond settlement conventions and tax certainty limits", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-public-bonds", "references", "bond-conventions.md"), "utf8");
+  const missingAccrued = reference.replace(/^\| Accrued interest \|.*\n/mu, "");
+  const certainTax = reference.replace(/Do not state an after-tax result as certain[^.]*\./iu, "State the after-tax result as certain.");
+  assert.match(bondConventionErrors(missingAccrued).join("\n"), /field: accrued interest/i);
+  assert.match(bondConventionErrors(certainTax).join("\n"), /tax certainty limit/i);
+});
+
+test("requires comparable Brazilian FII and U.S. REIT metrics", () => {
+  const skill = readSkill("analyze-real-estate-funds");
+  const reference = readFileSync(join(skillRoot, "analyze-real-estate-funds", "references", "fii-reit-comparison.md"), "utf8");
+  assert.match(skill, /Brazilian FIIs/i);
+  assert.match(skill, /U\.S\. REITs/i);
+  assert.deepEqual(realEstateFundContractErrors(reference), []);
+});
+
+test("rejects missing property-fund operating and jurisdiction controls", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-real-estate-funds", "references", "fii-reit-comparison.md"), "utf8");
+  const missingOccupancy = reference.replace(/^\| Occupancy \|.*\n/mu, "");
+  const missingTaxCaveat = reference.replace(/^\| Tax caveat \|.*\n/mu, "");
+  assert.match(realEstateFundContractErrors(missingOccupancy).join("\n"), /field: occupancy/i);
+  assert.match(realEstateFundContractErrors(missingTaxCaveat).join("\n"), /field: tax caveat/i);
 });

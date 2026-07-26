@@ -12,6 +12,12 @@
     "expected_questions": []
   },
   {
+    "request": "Estimate value at risk for this portfolio",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-financial-risk"],
+    "expected_questions": ["sample period", "frequency", "return convention", "benchmark", "confidence level"]
+  },
+  {
     "request": "Rank bank stocks by valuation",
     "provided_fields": ["asset", "objective", "as-of date"],
     "expected_skills": ["screen-financial-assets"],

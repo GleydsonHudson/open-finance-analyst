@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analyze Public Bonds"
+  short_description: "Analyze sovereign bond price and risk"
+  default_prompt: "Use $analyze-public-bonds to compare sovereign bonds with explicit pricing conventions and scenarios."
