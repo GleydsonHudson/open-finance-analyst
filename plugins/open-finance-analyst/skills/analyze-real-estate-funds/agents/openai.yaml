@@ -1,4 +1,4 @@
 interface:
   display_name: "Analyze Real Estate Funds"
-  short_description: "Compare Brazilian FIIs and U.S. REITs"
-  default_prompt: "Use $analyze-real-estate-funds to compare Brazilian FIIs and U.S. REITs on normalized operating and financing metrics."
+  short_description: "Review REITs and sourced FII evidence"
+  default_prompt: "Use $analyze-real-estate-funds to review U.S. REIT SEC evidence or user-supplied sourced Brazilian FII fundamentals."

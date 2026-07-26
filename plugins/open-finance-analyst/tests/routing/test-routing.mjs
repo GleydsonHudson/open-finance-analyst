@@ -100,6 +100,19 @@ test("fails overlap cases when primary-deliverable precedence is removed", () =>
   assert.deepEqual(selectRoutes(mutated, genuineMulti.request), genuineMulti.expected_skills);
 });
 
+test("requires bond-specific precedence without suppressing portfolio risk handoff", () => {
+  const config = loadRoutingConfig();
+  const cases = JSON.parse(readFileSync(casesPath, "utf8"));
+  const bondRule = config.precedence.find(({ primary }) => primary === "analyze-public-bonds");
+  assert.ok(bondRule, "missing bond-specific precedence");
+  const mutated = { ...config, precedence: config.precedence.filter((rule) => rule !== bondRule) };
+  for (const fixture of cases.filter(({ request }) => /Tesouro IPCA inflation sensitivity|Treasury interest rate risk/u.test(request))) {
+    assert.notDeepEqual(selectRoutes(mutated, fixture.request), fixture.expected_skills, fixture.request);
+  }
+  const genuineMulti = cases.find(({ request }) => request.includes("normalize holdings"));
+  assert.deepEqual(selectRoutes(config, genuineMulti.request), ["analyze-portfolio", "analyze-financial-risk"]);
+});
+
 test("declares the exact specialist and Task 8 tool sets", () => {
   const { routes: rules } = loadRoutingConfig();
   assert.deepEqual(rules.map(({ skill }) => skill).sort(), Object.keys(expectedToolsBySkill).sort());

@@ -116,6 +116,11 @@ Match the request against these rules and preserve route order. Apply a `precede
       "suppresses": ["analyze-company", "analyze-portfolio", "analyze-financial-risk", "analyze-public-bonds", "analyze-real-estate-funds", "analyze-macroeconomics", "research-financial-markets"]
     },
     {
+      "primary": "analyze-public-bonds",
+      "whenAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "suppresses": ["analyze-financial-risk", "analyze-macroeconomics"]
+    },
+    {
       "primary": "analyze-real-estate-funds",
       "whenAny": ["fii", "reit", "real estate fund"],
       "suppresses": ["analyze-company"]
@@ -131,6 +136,7 @@ Match the request against these rules and preserve route order. Apply a `precede
 | --- | --- | --- |
 | Configure or inspect a provider | `$setup-finance-data` | Analytical routes mentioned only by the data topic |
 | Rank, screen, or filter a universe | `$screen-financial-assets` | Company or asset-class routes mentioned only by criteria or constituents |
+| Analyze a named sovereign bond's inflation or rate risk | `$analyze-public-bonds` | Risk or macro routes matched only by the requested bond sensitivity |
 | Analyze or compare FIIs/REITs | `$analyze-real-estate-funds` | `$analyze-company` matched only by valuation language |
 | Normalize/import a portfolio, then stress it | `$analyze-portfolio`, then `$analyze-financial-risk` | Nothing; both outputs are necessary |
 

@@ -45,6 +45,20 @@
     "expected_questions": ["as-of date", "base currency"]
   },
   {
+    "request": "Explain Tesouro IPCA inflation sensitivity",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
+    "request": "Assess Treasury interest rate risk and duration",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
     "request": "Configure the optional Python analytics environment",
     "provided_fields": ["objective"],
     "expected_skills": ["setup-finance-data"],

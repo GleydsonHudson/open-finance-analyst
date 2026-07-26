@@ -5,7 +5,14 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const testsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const skillRoot = join(testsRoot, "..", "skills");
+const pluginRoot = resolve(testsRoot, "..");
+const skillRoot = join(pluginRoot, "skills");
+const nodeToolRoot = join(pluginRoot, "mcp-server", "node", "src", "tools");
+const pythonAnalyticsRoot = join(pluginRoot, "mcp-server", "python", "src", "open_finance_analytics");
+const bondToolSource = readFileSync(join(nodeToolRoot, "fixed-income.ts"), "utf8");
+const companyToolSource = readFileSync(join(nodeToolRoot, "company.ts"), "utf8");
+const portfolioAnalyticsSource = readFileSync(join(pythonAnalyticsRoot, "portfolio.py"), "utf8");
+const riskAnalyticsSource = readFileSync(join(pythonAnalyticsRoot, "risk.py"), "utf8");
 
 const contracts = {
   "analyze-company": {
@@ -140,6 +147,32 @@ function requiredRows(reference, requirements) {
     .map(([field]) => `field: ${field}`);
 }
 
+function csvRowValues(reference, field) {
+  const value = contractRows(reference).get(field.toLowerCase()) ?? "";
+  return value.split(",").map((item) => item.trim()).filter(Boolean).sort();
+}
+
+function zodEnumValues(source, property) {
+  const match = source.match(new RegExp(`${property}: z\\.enum\\(\\[([^\\]]+)\\]\\)`));
+  assert.ok(match, `missing ${property} enum in tool schema`);
+  return JSON.parse(`[${match[1]}]`).sort();
+}
+
+function pythonFunction(source, name) {
+  const start = source.indexOf(`def ${name}(`);
+  assert.notEqual(start, -1, `missing ${name} analytics function`);
+  const end = source.indexOf("\ndef ", start + 1);
+  return source.slice(start, end === -1 ? undefined : end);
+}
+
+function pythonReturnKeys(source, name) {
+  const body = pythonFunction(source, name);
+  const returnBlock = body.slice(body.lastIndexOf("\n    return {"));
+  return [...returnBlock.matchAll(/^ {8}"([a-z_]+)":/gmu)]
+    .map((match) => match[1])
+    .sort();
+}
+
 function portfolioContractErrors(reference) {
   const errors = requiredRows(reference, new Map([
     ["Base currency", /translate every position and total into one declared base currency/i],
@@ -147,11 +180,16 @@ function portfolioContractErrors(reference) {
     ["Position provenance", /source, as-of date, units, currency, and quality/i],
   ]));
   if (!/do not infer missing quantities, prices, currencies, or identifiers/i.test(reference)) errors.push("no inferred holdings");
+  if (!/delegate all numeric calculations to the MCP tools/i.test(reference)) errors.push("calculation delegation");
+  if (!/refuse numeric (?:stress|scenario), correlation, sensitivity, and rebalance results/i.test(reference)) errors.push("unsupported numeric refusal");
+  if (!/describe qualitative scenario inputs only/i.test(reference)) errors.push("qualitative scenario boundary");
+  const actualOutputs = pythonReturnKeys(portfolioAnalyticsSource, "portfolio_exposures");
+  if (JSON.stringify(csvRowValues(reference, "Tool outputs")) !== JSON.stringify(actualOutputs)) errors.push("portfolio tool outputs");
   return errors;
 }
 
 function riskConventionErrors(reference) {
-  return requiredRows(reference, new Map([
+  const errors = requiredRows(reference, new Map([
     ["Sample period", /start and end dates.*lookback/i],
     ["Observation frequency", /daily, weekly, or monthly.*do not silently mix/i],
     ["Return convention", /simple or log returns.*consistently/i],
@@ -159,13 +197,20 @@ function riskConventionErrors(reference) {
     ["Confidence level", /numeric level.*tail convention/i],
     ["Missing-data convention", /alignment and gap policy.*refuse/i],
   ]));
+  if (!/delegate all numeric calculations to the MCP tools/i.test(reference)) errors.push("calculation delegation");
+  if (!/refuse numeric stress, correlation, sensitivity, and hypothetical scenario results/i.test(reference)) errors.push("unsupported numeric refusal");
+  if (!/describe qualitative scenario inputs only/i.test(reference)) errors.push("qualitative scenario boundary");
+  const actualOutputs = pythonReturnKeys(riskAnalyticsSource, "risk_metrics");
+  if (JSON.stringify(csvRowValues(reference, "Tool outputs")) !== JSON.stringify(actualOutputs)) errors.push("risk tool outputs");
+  return errors;
 }
 
 function bondConventionErrors(reference) {
   const errors = requiredRows(reference, new Map([
-    ["Day-count convention", /actual\/actual, actual\/365, actual\/360, or 30\/360/i],
+    ["Day-count convention", /ACT\/360, ACT\/365, 30\/360 only/i],
     ["Compounding convention", /frequency.*effective or nominal/i],
-    ["Accrued interest", /clean or dirty price.*settlement date/i],
+    ["Accrued interest", /unsupported.*refuse.*authoritative.*user-supplied.*sourced/is],
+    ["Actual\/Actual", /unsupported.*refuse.*authoritative.*user-supplied.*conversion/is],
     ["Currency", /cash-flow, quote, and comparison currencies/i],
     ["Tax residence", /user.*residence.*jurisdiction-specific/i],
   ]));
@@ -173,6 +218,11 @@ function bondConventionErrors(reference) {
     if (!new RegExp(`^\\| ${output} \\|`, "mi").test(reference)) errors.push(`output: ${output}`);
   }
   if (!/do not state an after-tax result as certain/i.test(reference)) errors.push("tax certainty limit");
+  if (!/delegate all numeric calculations to the MCP tools/i.test(reference)) errors.push("calculation delegation");
+  if (!/numeric scenarios require separate supported tool calls/i.test(reference)) errors.push("scenario delegation");
+  if (JSON.stringify(csvRowValues(reference, "Supported operations")) !== JSON.stringify(zodEnumValues(bondToolSource, "operation"))) errors.push("bond operations");
+  if (JSON.stringify(csvRowValues(reference, "Supported day counts")) !== JSON.stringify(zodEnumValues(bondToolSource, "dayCount"))) errors.push("bond day counts");
+  assert.match(bondToolSource, /Calculation excludes taxes, fees, credit risk, and accrued-interest adjustments/);
   return errors;
 }
 
@@ -188,6 +238,12 @@ function realEstateFundContractErrors(reference) {
     ["Currency", /BRL and USD.*translation date/i],
     ["Tax caveat", /tax residence.*do not assert.*after-tax/i],
   ]));
+  if (!/U\.S\. REIT.*SEC.*CIK/is.test(reference)) errors.push("US REIT SEC CIK boundary");
+  if (!/Brazilian FII fundamentals.*unsupported.*user-supplied sourced evidence/is.test(reference)) errors.push("Brazilian FII unsupported boundary");
+  if (!/refuse a fundamental conclusion.*Brazilian FII.*evidence.*unavailable/is.test(reference)) errors.push("Brazilian FII refusal");
+  const inputKeys = [...companyToolSource.match(/CompanyInputSchema = z\.object\(\{([^}]+)\}/u)?.[1].matchAll(/([a-z]+): z\./gu) ?? []]
+    .map((match) => match[1]);
+  if (JSON.stringify(inputKeys) !== JSON.stringify(["cik"])) errors.push("company tool input contract");
   return errors;
 }
 
@@ -296,6 +352,16 @@ test("rejects portfolio contracts that hide incomplete positions or base currenc
   assert.match(portfolioContractErrors(hiddenIncomplete).join("\n"), /field: incomplete positions/i);
 });
 
+test("rejects removal of portfolio delegation and qualitative-scenario boundaries", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-portfolio", "references", "portfolio-contract.md"), "utf8");
+  const noDelegation = reference.replace(/^Delegate all numeric calculations[^\n]*\n/mu, "");
+  const noScenarioBoundary = reference.replace(/^Describe qualitative scenario inputs only[^\n]*\n/mu, "");
+  assert.notEqual(noDelegation, reference);
+  assert.notEqual(noScenarioBoundary, reference);
+  assert.match(portfolioContractErrors(noDelegation).join("\n"), /calculation delegation/);
+  assert.match(portfolioContractErrors(noScenarioBoundary).join("\n"), /qualitative scenario boundary/);
+});
+
 test("requires reproducible risk conventions", () => {
   const reference = readFileSync(join(skillRoot, "analyze-financial-risk", "references", "risk-conventions.md"), "utf8");
   assert.deepEqual(riskConventionErrors(reference), []);
@@ -307,6 +373,16 @@ test("rejects incomplete or inconsistent risk conventions", () => {
   const mixedFrequency = reference.replace(/^\| Observation frequency \|.*\n/mu, "| Observation frequency | Mix any available observations. |\n");
   assert.match(riskConventionErrors(missingConfidence).join("\n"), /field: confidence level/i);
   assert.match(riskConventionErrors(mixedFrequency).join("\n"), /field: observation frequency/i);
+});
+
+test("rejects removal of risk refusal and qualitative-scenario boundaries", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-financial-risk", "references", "risk-conventions.md"), "utf8");
+  const noRefusal = reference.replace(/^Refuse numeric stress[^\n]*\n/mu, "");
+  const noScenarioBoundary = reference.replace(/^Describe qualitative scenario inputs only[^\n]*\n/mu, "");
+  assert.notEqual(noRefusal, reference);
+  assert.notEqual(noScenarioBoundary, reference);
+  assert.match(riskConventionErrors(noRefusal).join("\n"), /unsupported numeric refusal/);
+  assert.match(riskConventionErrors(noScenarioBoundary).join("\n"), /qualitative scenario boundary/);
 });
 
 test("requires explicit sovereign bond conventions and bounded tax claims", () => {
@@ -325,6 +401,16 @@ test("rejects missing bond settlement conventions and tax certainty limits", () 
   assert.match(bondConventionErrors(certainTax).join("\n"), /tax certainty limit/i);
 });
 
+test("rejects removal of bond calculation and scenario delegation", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-public-bonds", "references", "bond-conventions.md"), "utf8");
+  const noCalculationDelegation = reference.replace(/^Delegate all numeric calculations[^\n]*\n/mu, "");
+  const noScenarioDelegation = reference.replace(/^Numeric scenarios require separate supported tool calls[^\n]*\n/mu, "");
+  assert.notEqual(noCalculationDelegation, reference);
+  assert.notEqual(noScenarioDelegation, reference);
+  assert.match(bondConventionErrors(noCalculationDelegation).join("\n"), /calculation delegation/);
+  assert.match(bondConventionErrors(noScenarioDelegation).join("\n"), /scenario delegation/);
+});
+
 test("requires comparable Brazilian FII and U.S. REIT metrics", () => {
   const skill = readSkill("analyze-real-estate-funds");
   const reference = readFileSync(join(skillRoot, "analyze-real-estate-funds", "references", "fii-reit-comparison.md"), "utf8");
@@ -339,4 +425,23 @@ test("rejects missing property-fund operating and jurisdiction controls", () => 
   const missingTaxCaveat = reference.replace(/^\| Tax caveat \|.*\n/mu, "");
   assert.match(realEstateFundContractErrors(missingOccupancy).join("\n"), /field: occupancy/i);
   assert.match(realEstateFundContractErrors(missingTaxCaveat).join("\n"), /field: tax caveat/i);
+});
+
+test("rejects removal of the unsupported Brazilian FII refusal", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-real-estate-funds", "references", "fii-reit-comparison.md"), "utf8");
+  const noRefusal = reference.replace(/^Refuse a fundamental conclusion[^\n]*\n/mu, "");
+  assert.notEqual(noRefusal, reference);
+  assert.match(realEstateFundContractErrors(noRefusal).join("\n"), /Brazilian FII refusal/);
+});
+
+test("rejects specialist claims beyond the implemented tool contracts", () => {
+  const portfolio = readFileSync(join(skillRoot, "analyze-portfolio", "references", "portfolio-contract.md"), "utf8");
+  const risk = readFileSync(join(skillRoot, "analyze-financial-risk", "references", "risk-conventions.md"), "utf8");
+  const bonds = readFileSync(join(skillRoot, "analyze-public-bonds", "references", "bond-conventions.md"), "utf8");
+  const portfolioStress = portfolio.replace(/^\| Tool outputs \|([^\n]+) \|$/mu, "| Tool outputs |$1, stress_result |");
+  const riskCorrelation = risk.replace(/^\| Tool outputs \|([^\n]+) \|$/mu, "| Tool outputs |$1, correlation |");
+  const actualActual = bonds.replace(/^\| Supported day counts \|([^\n]+) \|$/mu, "| Supported day counts |$1, ACT/Actual |");
+  assert.match(portfolioContractErrors(portfolioStress).join("\n"), /portfolio tool outputs/);
+  assert.match(riskConventionErrors(riskCorrelation).join("\n"), /risk tool outputs/);
+  assert.match(bondConventionErrors(actualActual).join("\n"), /bond day counts/);
 });

@@ -16,6 +16,12 @@ Define each measure before placing Brazilian FIIs and U.S. REITs in one comparis
 
 ## Comparability controls
 
+For a U.S. REIT, use SEC company facts and filings only after the user supplies or confirms the CIK. Treat issuer-disclosed values as evidence, not tool-calculated metrics.
+
+Brazilian FII fundamentals are unsupported unless the user provides user-supplied sourced evidence with issuer, period, unit, currency, and source provenance.
+
+Refuse a fundamental conclusion for a Brazilian FII when that sourced evidence is unavailable or insufficient. Never substitute U.S. SEC data, an unsourced web value, or an invented estimate.
+
 - Reconcile fiscal periods, consolidation, ownership shares, units, and per-share denominators.
 - Distinguish reported, manager-defined, vendor-derived, and analyst-adjusted measures.
 - Separate property-level operating results from fund-level financing and corporate costs.
