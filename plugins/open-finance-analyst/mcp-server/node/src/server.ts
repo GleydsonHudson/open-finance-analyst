@@ -1,12 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import type { AppConfig } from "./config.js";
+import { registerFinanceTools, type FinanceToolDependencies } from "./tools/registry.js";
 
-export type FinanceServerDependencies = {
+export type FinanceServerDependencies = FinanceToolDependencies & {
   cachePath: string;
   config: Readonly<AppConfig>;
   nodeVersion?: string;
-  pythonAvailable?: () => boolean | Promise<boolean>;
 };
 
 type FinanceHealth = {
@@ -53,6 +53,8 @@ export function createFinanceServer(dependencies: FinanceServerDependencies): Mc
       };
     },
   );
+
+  registerFinanceTools(server, dependencies);
 
   return server;
 }

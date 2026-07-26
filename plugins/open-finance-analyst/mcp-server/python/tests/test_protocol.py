@@ -20,6 +20,66 @@ def test_health_response():
     }
 
 
+def test_protocol_dispatches_deterministic_analytics_methods():
+    portfolio = dispatch({
+        "id": "portfolio",
+        "method": "portfolio_analysis",
+        "params": {
+            "positions": [{"symbol": "ABC", "quantity": 2, "price": 50, "currency": "USD"}],
+            "base_currency": "USD",
+            "missing_data_policy": "reject",
+        },
+    })
+    risk = dispatch({
+        "id": "risk",
+        "method": "risk_metrics",
+        "params": {
+            "prices": [100, 120, 90, 110],
+            "confidence": 0.95,
+            "frequency": 252,
+            "return_convention": "simple",
+            "missing_data_policy": "reject",
+        },
+    })
+    bond = dispatch({
+        "id": "bond",
+        "method": "bond_analysis",
+        "params": {
+            "operation": "price",
+            "cashflows": [100],
+            "times": [1],
+            "annual_yield": 0.05,
+            "frequency": 1,
+            "day_count": "ACT/365",
+            "compounding": "periodic",
+        },
+    })
+
+    assert portfolio["ok"] is True
+    assert portfolio["result"]["total_market_value"] == 100
+    assert risk["ok"] is True
+    assert risk["result"]["max_drawdown"] == pytest.approx(-0.25)
+    assert bond == {"id": "bond", "ok": True, "result": {"value": pytest.approx(95.238095)}}
+
+
+def test_protocol_rejects_unknown_analytics_parameters():
+    result = dispatch({
+        "id": "risk-extra",
+        "method": "risk_metrics",
+        "params": {
+            "prices": [100, 110, 120],
+            "confidence": 0.95,
+            "frequency": 252,
+            "return_convention": "simple",
+            "missing_data_policy": "reject",
+            "unexpected": True,
+        },
+    })
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "INVALID_REQUEST"
+
+
 def test_unknown_method_is_rejected_by_the_allowlist():
     result = dispatch({"id": "2", "method": "unknown", "params": {}})
 

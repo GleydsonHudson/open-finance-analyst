@@ -6,6 +6,11 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .fixed_income import bond_cashflows, convexity, duration, price_from_yield, yield_from_price
+from .market import YFinanceMarketDataProvider, fetch_history
+from .portfolio import portfolio_exposures
+from .risk import risk_metrics
+
 
 MAX_MESSAGE_BYTES = 65_536
 
@@ -52,7 +57,69 @@ def _health(_params: Mapping[str, Any]) -> dict[str, bool]:
     return {"python": True}
 
 
-_METHODS: dict[str, Handler] = {"health": _health}
+def _exact_params(params: Mapping[str, Any], required: set[str], optional: set[str] | None = None) -> None:
+    keys = set(params)
+    allowed = required | (optional or set())
+    if not required <= keys or not keys <= allowed:
+        raise ValueError("analytics parameters are invalid")
+
+
+def _market_history(params: Mapping[str, Any]) -> Any:
+    required = {"symbol", "start", "end", "interval", "missing_data_policy"}
+    _exact_params(params, required)
+    return fetch_history(
+        params["symbol"], params["start"], params["end"],
+        interval=params["interval"], missing_data_policy=params["missing_data_policy"],
+        provider=YFinanceMarketDataProvider(),
+    )
+
+
+def _portfolio_analysis(params: Mapping[str, Any]) -> Any:
+    _exact_params(params, {"positions", "base_currency", "missing_data_policy"})
+    return portfolio_exposures(
+        params["positions"], base_currency=params["base_currency"],
+        missing_data_policy=params["missing_data_policy"],
+    )
+
+
+def _risk_metrics(params: Mapping[str, Any]) -> Any:
+    required = {"prices", "confidence", "frequency", "return_convention", "missing_data_policy"}
+    _exact_params(params, required, {"benchmark", "benchmark_label"})
+    return risk_metrics(
+        params["prices"], benchmark=params.get("benchmark"), benchmark_label=params.get("benchmark_label"),
+        confidence=params["confidence"], frequency=params["frequency"],
+        return_convention=params["return_convention"], missing_data_policy=params["missing_data_policy"],
+    )
+
+
+def _bond_analysis(params: Mapping[str, Any]) -> Any:
+    operation = params.get("operation")
+    if operation == "cashflows":
+        _exact_params(params, {"operation", "face_value", "coupon_rate", "years_to_maturity", "frequency", "day_count"})
+        return bond_cashflows(
+            params["face_value"], params["coupon_rate"], params["years_to_maturity"],
+            params["frequency"], params["day_count"],
+        )
+    required = {"operation", "cashflows", "times", "frequency", "day_count", "compounding"}
+    if operation == "yield":
+        _exact_params(params, required | {"price"})
+        value = yield_from_price(params["cashflows"], params["times"], params["price"], params["frequency"], params["day_count"], params["compounding"])
+    elif operation in {"price", "duration", "convexity"}:
+        _exact_params(params, required | {"annual_yield"})
+        function = {"price": price_from_yield, "duration": duration, "convexity": convexity}[operation]
+        value = function(params["cashflows"], params["times"], params["annual_yield"], params["frequency"], params["day_count"], params["compounding"])
+    else:
+        raise ValueError("bond operation is invalid")
+    return {"value": value}
+
+
+_METHODS: dict[str, Handler] = {
+    "health": _health,
+    "market_history": _market_history,
+    "portfolio_analysis": _portfolio_analysis,
+    "risk_metrics": _risk_metrics,
+    "bond_analysis": _bond_analysis,
+}
 
 
 def dispatch(request: object) -> Response:
@@ -79,7 +146,10 @@ def dispatch(request: object) -> Response:
     if handler is None:
         return _error(safe_identifier, "METHOD_NOT_FOUND", "Python analytics method is not available")
 
-    result = handler(params)
+    try:
+        result = handler(params)
+    except (KeyError, TypeError, ValueError):
+        return _error(safe_identifier, "INVALID_REQUEST", "Python analytics request is invalid")
     if not _contains_only_finite_numbers(result):
         return _error(safe_identifier, "INTERNAL_ERROR", "Python analytics worker failed")
     return {"id": safe_identifier, "ok": True, "result": result}

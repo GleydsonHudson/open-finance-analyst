@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { defaultCacheDirectory } from "./cache.js";
 import { loadConfig } from "./config.js";
+import { PythonAnalyticsClient } from "./python-client.js";
 import { createFinanceServer } from "./server.js";
 
 function pythonIsAvailable(): boolean {
@@ -15,7 +16,15 @@ function pythonIsAvailable(): boolean {
 async function main(): Promise<void> {
   const config = loadConfig();
   const cachePath = defaultCacheDirectory();
-  const server = createFinanceServer({ cachePath, config, pythonAvailable: pythonIsAvailable });
+  const pythonCall = async (method: string, params: Record<string, unknown>) => {
+    const client = new PythonAnalyticsClient();
+    try {
+      return await client.call(method, params);
+    } finally {
+      await client.close();
+    }
+  };
+  const server = createFinanceServer({ cachePath, config, pythonAvailable: pythonIsAvailable, pythonCall });
 
   await server.connect(new StdioServerTransport());
 }
