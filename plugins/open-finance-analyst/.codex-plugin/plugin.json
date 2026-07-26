@@ -1,0 +1,20 @@
+{
+  "name": "open-finance-analyst",
+  "version": "0.1.0",
+  "description": "Open-source financial research workflows for Codex.",
+  "author": {
+    "name": "Gleydson"
+  },
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Open Finance Analyst",
+    "shortDescription": "Open financial research workflows for Codex.",
+    "longDescription": "Open Finance Analyst provides transparent financial research workflows for Codex.",
+    "developerName": "Gleydson",
+    "category": "Finance",
+    "capabilities": ["Read", "Interactive"],
+    "defaultPrompt": ["Help me research a public company."]
+  },
+  "mcpServers": "./.mcp.json"
+}

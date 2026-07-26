@@ -1,0 +1,13 @@
+{
+  "name": "open-finance-analyst-marketplace",
+  "version": "0.1.0",
+  "description": "Open Finance Analyst Codex marketplace workspace.",
+  "private": true,
+  "workspaces": [
+    "plugins/*"
+  ],
+  "scripts": {
+    "test": "npm run test:manifests",
+    "test:manifests": "bash plugins/open-finance-analyst/tests/manifests/test-manifests.sh"
+  }
+}
