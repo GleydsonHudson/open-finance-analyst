@@ -1,0 +1,21 @@
+{
+  "metadata": {
+    "officialDocumentation": "https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/",
+    "retrievedAt": "2026-07-26"
+  },
+  "body": {
+    "data": [{
+      "record_date": "2026-07-24",
+      "cusip": "912810UV8",
+      "security_type": "Bond",
+      "security_term": "19-Year 10-Month",
+      "auction_date": "2026-07-22",
+      "issue_date": "2026-07-24",
+      "maturity_date": "2046-05-15",
+      "int_rate": "5.000000",
+      "high_yield": "5.1630"
+    }],
+    "meta": { "count": 1, "labels": {}, "dataTypes": {}, "dataFormats": {}, "total-count": 1, "total-pages": 1 },
+    "links": { "self": "", "first": "", "prev": null, "next": null, "last": "" }
+  }
+}

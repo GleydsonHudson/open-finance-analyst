@@ -1,0 +1,20 @@
+{
+  "metadata": {
+    "officialDocumentation": "https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show?id=taxas-dos-titulos-ofertados-pelo-tesouro-direto",
+    "retrievedAt": "2026-07-26"
+  },
+  "body": {
+    "help": "https://www.tesourotransparente.gov.br/ckan/api/3/action/help_show?name=package_show",
+    "success": true,
+    "result": {
+      "name": "taxas-dos-titulos-ofertados-pelo-tesouro-direto",
+      "title": "Taxas dos Títulos Ofertados pelo Tesouro Direto",
+      "license_id": "odc-odbl",
+      "metadata_modified": "2026-07-24T10:21:11.657514",
+      "resources": [
+        { "id": "metadata", "name": "Metadados", "format": "PDF", "state": "active", "url": "https://www.tesourotransparente.gov.br/metadata.pdf" },
+        { "id": "796d2059-14e9-44e3-80c9-2d9e30b405c1", "name": "Taxas dos Títulos Ofertados pelo Tesouro Direto", "format": "CSV", "state": "active", "last_modified": "2026-07-24T10:21:11.613622", "url": "https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv" }
+      ]
+    }
+  }
+}
