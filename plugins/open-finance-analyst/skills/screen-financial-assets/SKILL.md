@@ -16,7 +16,8 @@ Read [the screen contract](references/screen-contract.md), then confirm these fi
 - ranking metrics, direction, weighting or lexicographic order, and tie-break rule;
 - as-of date and any historical lookback;
 - currency and comparability rules where relevant;
-- missing-data policy.
+- filter missingness policy for evidence required to establish eligibility;
+- ranking missingness policy for otherwise eligible assets missing a ranking metric.
 
 Ask one concise question if a missing field could change membership or rank. Otherwise state the chosen assumption. Do not quietly broaden the universe or alter a threshold to obtain more results.
 
@@ -33,10 +34,11 @@ The available tools do not discover a complete exchange or index universe. Requi
 1. Normalize identifiers without merging different issuers or share classes.
 2. Retrieve data available on or before the as-of date and retain provider metadata, units, period ends, and retrieval time.
 3. Apply eligibility filters in the declared order and record a pass, fail, or missing result for every asset and rule.
-4. Apply the missing-data policy before ranking.
-5. Calculate ranking metrics consistently across comparable periods and units.
-6. Sort with the declared direction and tie-break rule. Preserve equal ranks when the contract calls for ties.
-7. Perform a completeness check: starting universe count must reconcile to eligible, excluded, and insufficient-data counts.
+4. Apply the filter missingness policy. Exclude the asset or retain it as insufficient data when evidence required by any eligibility filter is missing; never rank it last.
+5. Admit only assets that pass every eligibility filter, then calculate ranking metrics consistently across comparable periods and units.
+6. Apply the ranking missingness policy only to an otherwise eligible asset with a missing ranking metric. Rank it last only when the frozen contract selected that option.
+7. Sort with the declared direction and tie-break rule. Preserve equal ranks when the contract calls for ties.
+8. Perform a completeness check: starting universe count must reconcile to eligible, excluded, and insufficient-data counts.
 
 ## Report
 
@@ -46,7 +48,7 @@ Return:
 - universe provenance and starting count;
 - an audit table with each filter result and missing field;
 - the ranked eligible results with metric values, units, periods, and tie-breaks;
-- excluded and insufficient-data assets with reasons;
+- excluded and insufficient-data assets with reasons, plus any otherwise eligible asset ranked last because a ranking metric was missing;
 - source status, coverage limitations, and a statement that the screen is not a recommendation.
 
 Do not backfill gaps from memory, infer a reported figure from rank, or present a partial universe as an exhaustive market result.

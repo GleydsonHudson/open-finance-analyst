@@ -11,7 +11,8 @@
     "plugins/*/mcp-server/node"
   ],
   "scripts": {
-    "test": "node scripts/test-manifests.mjs",
-    "test:manifests": "node scripts/test-manifests.mjs"
+    "test": "node --test scripts/test-manifests.mjs plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
+    "test:manifests": "node scripts/test-manifests.mjs",
+    "test:routing": "node --test plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs"
   }
 }

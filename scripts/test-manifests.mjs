@@ -17,5 +17,13 @@ assert.equal(plugin.name, "open-finance-analyst");
 assert.equal(plugin.license, "Apache-2.0");
 assert.equal(plugin.skills, "./skills/");
 assert.equal(packageJson.engines.node, ">=18");
+assert.equal(
+  packageJson.scripts.test,
+  "node --test scripts/test-manifests.mjs plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
+);
+assert.equal(
+  packageJson.scripts["test:routing"],
+  "node --test plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
+);
 assert.match(readme, /macOS, Windows, and Linux/);
 assert.equal(existsSync(join(root, "docs/superpowers")), false);

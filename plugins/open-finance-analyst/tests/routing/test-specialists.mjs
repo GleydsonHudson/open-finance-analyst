@@ -30,6 +30,86 @@ function readSkill(name) {
   return readFileSync(join(skillRoot, name, "SKILL.md"), "utf8");
 }
 
+function normalizeEquation(value) {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll("×", "*")
+    .replaceAll("−", "-")
+    .replaceAll("–", "-")
+    .replaceAll("_", "")
+    .replace(/\s+/gu, "");
+}
+
+const requiredValuationEquations = [
+  "NOPAT = EBIT * (1 - normalized tax rate)",
+  "FCFF = NOPAT + depreciation and amortization - capital expenditure - increase in net working capital",
+  "WACC = equity weight * cost of equity + debt weight * pre-tax cost of debt * (1 - tax rate)",
+  "terminal value = FCFF(n+1) / (WACC - terminal growth)",
+  "enterprise value = PV of forecast FCFF + PV of terminal value",
+  "equity value = enterprise value - debt - debt-like claims + cash + non-operating assets",
+  "per-share value = equity value / diluted share count",
+];
+
+const requiredAssumptions = new Map([
+  ["valuation date", /available on or before/i],
+  ["currency", /reporting, model, and market-price/i],
+  ["method", /primary method and independent cross-check/i],
+  ["forecast horizon", /years and transition logic/i],
+  ["operating drivers", /revenue, margin, tax, and reinvestment/i],
+  ["discount rate", /cost-of-capital inputs and weighting convention/i],
+  ["terminal assumption", /terminal growth or exit multiple and rationale/i],
+  ["bridge to equity", /debt, cash, minorities, leases, pensions, and other claims/i],
+  ["share count", /diluted share count and disclose dilution treatment/i],
+]);
+
+function valuationContractErrors(reference) {
+  const errors = [];
+  const equations = new Set(
+    [...reference.matchAll(/^- `([^`]+)`/gmu)].map((match) => normalizeEquation(match[1])),
+  );
+  for (const equation of requiredValuationEquations) {
+    if (!equations.has(normalizeEquation(equation))) errors.push(`equation: ${equation}`);
+  }
+
+  const rows = new Map(
+    [...reference.matchAll(/^\| ([^|]+) \| ([^|]+) \|$/gmu)]
+      .map((match) => [match[1].trim().toLowerCase(), match[2].trim()]),
+  );
+  for (const [field, treatment] of requiredAssumptions) {
+    if (!treatment.test(rows.get(field) ?? "")) errors.push(`assumption: ${field}`);
+  }
+  if (!/every input, its source or assumption status, and its as-of date/i.test(reference)) {
+    errors.push("assumption provenance");
+  }
+  return errors;
+}
+
+function markdownSection(markdown, heading) {
+  const marker = `## ${heading}\n`;
+  const start = markdown.indexOf(marker);
+  if (start === -1) return "";
+  const body = markdown.slice(start + marker.length);
+  const next = body.indexOf("\n## ");
+  return next === -1 ? body : body.slice(0, next);
+}
+
+function screenContractErrors(reference) {
+  const errors = [];
+  const filterPolicy = markdownSection(reference, "Filter missingness");
+  const rankingPolicy = markdownSection(reference, "Ranking missingness");
+  if (!/missing eligibility evidence|eligibility filter.*missing/is.test(filterPolicy)) errors.push("filter evidence");
+  if (!/exclude|insufficient data/i.test(filterPolicy)) errors.push("filter disposition");
+  if (!/never[^.\n]*rank last/i.test(filterPolicy)) errors.push("filter rank-last prohibition");
+  if (!/passed every eligibility filter|otherwise eligible/i.test(rankingPolicy)) errors.push("ranking eligibility gate");
+  if (!/missing ranking metric/i.test(rankingPolicy)) errors.push("ranking evidence");
+  if (!/rank last/i.test(rankingPolicy)) errors.push("ranking rank-last option");
+  for (const field of ["Filter missingness policy", "Ranking missingness policy"]) {
+    if (!new RegExp(`^\\| ${field} \\|`, "mi").test(reference)) errors.push(`field: ${field}`);
+  }
+  return errors;
+}
+
 test("creates all Task 10 specialist skills", () => {
   const missing = Object.keys(contracts).filter((name) => !existsSync(join(skillRoot, name, "SKILL.md")));
   assert.deepEqual(missing, [], `missing Task 10 skills: ${missing.join(", ")}`);
@@ -65,10 +145,18 @@ test("requires an auditable company valuation contract", () => {
   for (const assumption of ["valuation date", "currency", "method", "forecast horizon", "discount rate", "terminal growth", "share count"]) {
     assert.match(skill, new RegExp(assumption, "i"), `company: missing ${assumption} assumption`);
   }
-  for (const formula of ["FCFF", "WACC", "terminal value", "enterprise value", "equity value", "per-share value"]) {
-    assert.match(reference, new RegExp(formula, "i"), `valuation reference: missing ${formula}`);
-  }
+  assert.deepEqual(valuationContractErrors(reference), []);
   assert.match(reference, /do not mix reporting periods/i);
+});
+
+test("rejects mutated valuation equations and incomplete assumptions", () => {
+  const reference = readFileSync(join(skillRoot, "analyze-company", "references", "valuation.md"), "utf8");
+  const wrongFcff = reference.replace("FCFF = NOPAT +", "FCFF = NOPAT −");
+  const wrongEquityBridge = reference.replace("enterprise value − debt", "enterprise value + debt");
+  const missingDiscountRate = reference.replace(/^\| Discount rate \|.*\n/mu, "");
+  assert.match(valuationContractErrors(wrongFcff).join("\n"), /equation: FCFF/);
+  assert.match(valuationContractErrors(wrongEquityBridge).join("\n"), /equation: equity value/);
+  assert.match(valuationContractErrors(missingDiscountRate).join("\n"), /assumption: discount rate/);
 });
 
 test("preserves macro frequency, vintage, and transformation provenance", () => {
@@ -100,6 +188,16 @@ test("defines a reproducible screen without invented data", () => {
     assert.match(`${skill}\n${reference}`, new RegExp(field, "i"), `screen: missing ${field}`);
   }
   assert.match(skill, /do not invent|never invent/i);
-  assert.match(reference, /exclude|rank last|insufficient data/i);
+  assert.deepEqual(screenContractErrors(reference), []);
   assert.match(reference, /tie-break/i);
+});
+
+test("rejects a screen that ranks missing eligibility evidence last", () => {
+  const reference = readFileSync(join(skillRoot, "screen-financial-assets", "references", "screen-contract.md"), "utf8");
+  const rankedMissingFilter = reference.replace(/Never[^.\n]*rank last[^.\n]*\./iu, "Rank missing eligibility evidence last.");
+  const rankingBeforeEligibility = reference
+    .replaceAll(/otherwise eligible/giu, "any")
+    .replaceAll(/passed every eligibility filter/giu, "entered the universe");
+  assert.match(screenContractErrors(rankedMissingFilter).join("\n"), /filter rank-last prohibition/);
+  assert.match(screenContractErrors(rankingBeforeEligibility).join("\n"), /ranking eligibility gate/);
 });
