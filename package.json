@@ -11,8 +11,12 @@
     "plugins/*/mcp-server/node"
   ],
   "scripts": {
+    "build": "npm run build --workspace @open-finance-analyst/mcp-node",
     "test": "node --test scripts/test-manifests.mjs plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
+    "test:live": "npm run test --workspace @open-finance-analyst/mcp-node -- tests/providers/live.test.ts",
     "test:manifests": "node scripts/test-manifests.mjs",
-    "test:routing": "node --test plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs"
+    "test:routing": "node --test plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
+    "test:smoke": "node --test tests/smoke/*.test.mjs",
+    "verify:install": "node scripts/verify-install.mjs"
   }
 }

@@ -25,5 +25,11 @@ assert.equal(
   packageJson.scripts["test:routing"],
   "node --test plugins/open-finance-analyst/tests/routing/test-routing.mjs plugins/open-finance-analyst/tests/routing/test-specialists.mjs",
 );
+assert.equal(packageJson.scripts["test:smoke"], "node --test tests/smoke/*.test.mjs");
+assert.equal(
+  packageJson.scripts["test:live"],
+  "npm run test --workspace @open-finance-analyst/mcp-node -- tests/providers/live.test.ts",
+);
+assert.equal(packageJson.scripts["verify:install"], "node scripts/verify-install.mjs");
 assert.match(readme, /macOS, Windows, and Linux/);
 assert.equal(existsSync(join(root, "docs/superpowers")), false);

@@ -1,0 +1,4 @@
+symbol,quantity,currency,cost_basis,cost_currency
+TEST-EUR,2,EUR,25,EUR
+TEST-USD,3,USD,40,USD
+TEST-BRL,5,BRL,12,BRL
