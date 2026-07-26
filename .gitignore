@@ -1,8 +1,15 @@
 .worktrees/
 .superpowers/
+docs/superpowers/
+docs/internal/
+internal/
 node_modules/
 .venv/
 .env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 dist/
 !plugins/open-finance-analyst/mcp-server/node/dist/
 !plugins/open-finance-analyst/mcp-server/node/dist/index.js
@@ -10,4 +17,8 @@ coverage/
 __pycache__/
 .pytest_cache/
 *.pyc
+*.key
+*.pem
+*service-account*.json
+credentials.json
 .DS_Store
