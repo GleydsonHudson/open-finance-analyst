@@ -102,6 +102,13 @@ def _solver_price(
     return total
 
 
+def _price_residual_tolerance(target: float) -> float:
+    tolerance = max(abs(target) * 1e-12, math.ulp(target) * 8.0)
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("price scale cannot produce a finite solver tolerance")
+    return tolerance
+
+
 def price_from_yield(
     cashflows: Iterable[object],
     times: Iterable[object],
@@ -151,7 +158,7 @@ def yield_from_price(
     zero_price = _solver_price(
         normalized_cashflows, normalized_times, 0.0, frequency, compounding
     )
-    residual_tolerance = max(1e-12, target * 1e-12)
+    residual_tolerance = _price_residual_tolerance(target)
     if abs(zero_price - target) <= residual_tolerance:
         return 0.0
 

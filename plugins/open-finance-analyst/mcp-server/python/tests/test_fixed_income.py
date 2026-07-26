@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from open_finance_analytics.fixed_income import (
@@ -27,6 +29,39 @@ def test_yield_from_price_inverts_periodic_price():
         day_count="ACT/365",
         compounding="periodic",
     ) == pytest.approx(0.075, rel=1e-10)
+
+
+def test_tiny_cashflow_yield_inverse_uses_scale_aware_residual_tolerance():
+    cashflows = [1e-13]
+    times = [1.0]
+    target_price = price_from_yield(
+        cashflows,
+        times,
+        annual_yield=1.0,
+        frequency=1,
+        day_count="ACT/365",
+        compounding="periodic",
+    )
+
+    solved = yield_from_price(
+        cashflows,
+        times,
+        price=target_price,
+        frequency=1,
+        day_count="ACT/365",
+        compounding="periodic",
+    )
+
+    assert target_price == pytest.approx(5e-14, rel=1e-15)
+    assert solved == pytest.approx(1.0, rel=1e-10, abs=1e-12)
+    assert price_from_yield(
+        cashflows,
+        times,
+        annual_yield=solved,
+        frequency=1,
+        day_count="ACT/365",
+        compounding="periodic",
+    ) == pytest.approx(target_price, rel=1e-12, abs=math.ulp(target_price) * 8)
 
 
 @pytest.mark.parametrize("compounding", ["periodic", "continuous"])
