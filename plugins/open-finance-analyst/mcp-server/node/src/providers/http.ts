@@ -154,9 +154,21 @@ export class HttpClient {
     });
     const onAbort = () => {
       rejectOnAbort?.(new ProviderError({ provider: this.#provider, code: "timeout", retryable: true }));
-      void reader.cancel();
+      void reader.cancel().catch(() => undefined);
     };
     signal.addEventListener("abort", onAbort, { once: true });
+
+    if (signal.aborted) {
+      signal.removeEventListener("abort", onAbort);
+      try {
+        await reader.cancel();
+      } catch {
+        // Cancellation failure must not mask the already-established timeout.
+      } finally {
+        reader.releaseLock();
+      }
+      throw new ProviderError({ provider: this.#provider, code: "timeout", retryable: true });
+    }
 
     try {
       while (true) {

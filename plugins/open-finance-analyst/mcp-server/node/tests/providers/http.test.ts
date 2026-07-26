@@ -96,4 +96,35 @@ describe("HttpClient", () => {
     expect(requestSignal?.aborted).toBe(true);
     expect(cancelled).toBe(true);
   });
+
+  it("rejects when the signal aborted before body consumption registered its listener", async () => {
+    let cancelled = false;
+    let requestSignal: AbortSignal | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+      },
+    });
+    const client = new HttpClient({
+      fetch: async (_input, init) => {
+        requestSignal = init?.signal ?? undefined;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return new Response(body, { status: 200 });
+      },
+      provider: "test",
+      timeoutMs: 5,
+    });
+
+    const outcome = await Promise.race([
+      client.getText("https://official.example/response-boundary").catch((error: unknown) => error),
+      new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 50)),
+    ]);
+
+    expect(outcome).toMatchObject({ code: "timeout" });
+    expect(requestSignal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+  });
 });
