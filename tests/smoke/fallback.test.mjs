@@ -22,6 +22,7 @@ async function copyInstallRoot(destination) {
   await cp(resolve(sourcePlugin, ".mcp.json"), resolve(targetPlugin, ".mcp.json"));
   await cp(resolve(sourcePlugin, "skills"), resolve(targetPlugin, "skills"), { recursive: true });
   await cp(resolve(sourcePlugin, "mcp-server/node/dist"), resolve(targetPlugin, "mcp-server/node/dist"), { recursive: true });
+  await cp(resolve(sourcePlugin, "mcp-server/node/package.json"), resolve(targetPlugin, "mcp-server/node/package.json"));
 }
 
 async function runVerifier(root, options = {}) {
@@ -102,9 +103,11 @@ test("a configured 503 fallback identifies both its fixture and substitution", a
 
 test("installation verification starts the bundle and rejects a missing artifact root", async () => {
   const script = resolve(repositoryRoot, "scripts/verify-install.mjs");
-  const startedAt = Date.now();
-  const verified = await execFileAsync(process.execPath, [script], { cwd: repositoryRoot });
-  assert.ok(Date.now() - startedAt < 2_000, "successful closed-stdin verification must not retain its timeout timer");
+  const verified = await execFileAsync(process.execPath, [script], {
+    cwd: repositoryRoot,
+    env: { ...process.env, OPEN_FINANCE_VERIFY_TIMEOUT_MS: "30000" },
+    timeout: 5_000,
+  });
   assert.match(verified.stdout, /12 tools/);
   assert.match(verified.stdout, /10 skills/);
 
@@ -116,6 +119,21 @@ test("installation verification starts the bundle and rejects a missing artifact
     );
   } finally {
     await rm(missingRoot, { force: true, recursive: true });
+  }
+});
+
+test("copied installation preserves the Node ESM package boundary", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "open-finance-esm-"));
+  const copiedRoot = join(temporary, "root");
+  try {
+    await copyInstallRoot(copiedRoot);
+    const packagePath = resolve(copiedRoot, "plugins/open-finance-analyst/mcp-server/node/package.json");
+    const exists = await readFile(packagePath, "utf8").then(() => true, () => false);
+    assert.equal(exists, true, "copied install must include the Node package metadata");
+    const packageJson = JSON.parse(await readFile(packagePath, "utf8"));
+    assert.equal(packageJson.type, "module");
+  } finally {
+    await rm(temporary, { force: true, recursive: true });
   }
 });
 
@@ -181,6 +199,7 @@ test("closed-stdin timeout escalates, captures diagnostics, and reaps the child"
       '  await import("./real-index.js");',
       '} else {',
       '  writeFileSync(pidPath, String(process.pid));',
+      '  process.stderr.write(("fixture-noise-" + "x".repeat(180) + "\\n").repeat(2000));',
       '  process.stderr.write("fixture ignoring SIGTERM\\n");',
       '  process.on("SIGTERM", () => process.stderr.write("fixture received SIGTERM\\n"));',
       '  setInterval(() => undefined, 1000);',
@@ -193,9 +212,13 @@ test("closed-stdin timeout escalates, captures diagnostics, and reaps the child"
       runVerifier(copiedRoot, {
         env: { ...process.env, OPEN_FINANCE_VERIFY_TIMEOUT_MS: "50" },
         timeout: 1_500,
+        maxBuffer: 2 * 1024 * 1024,
       }),
       (error) => {
         assert.equal(error.killed, false);
+        assert.ok(Buffer.byteLength(error.stderr, "utf8") < 10_000, "reported diagnostics must be byte bounded");
+        assert.ok(error.stderr.split("\n").length <= 82, "reported diagnostics must be line bounded");
+        assert.match(error.stderr, /diagnostics truncated/i);
         assert.match(error.stderr, /fixture ignoring SIGTERM/);
         if (process.platform !== "win32") assert.match(error.stderr, /fixture received SIGTERM/);
         return true;

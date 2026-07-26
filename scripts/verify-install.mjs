@@ -36,6 +36,8 @@ const requiredSkills = [
   "screen-financial-assets",
   "setup-finance-data",
 ];
+const MAX_DIAGNOSTIC_BYTES = 8 * 1024;
+const MAX_DIAGNOSTIC_LINES = 64;
 
 function requestedRoot(arguments_) {
   if (arguments_.length === 0) return defaultRoot;
@@ -141,10 +143,33 @@ async function waitForClose(close, milliseconds) {
   }
 }
 
+function diagnosticCollector() {
+  let tail = "";
+  let truncated = false;
+  return {
+    append(chunk) {
+      tail += chunk.toString("utf8");
+      const lines = tail.split("\n");
+      if (lines.length > MAX_DIAGNOSTIC_LINES) {
+        tail = lines.slice(-MAX_DIAGNOSTIC_LINES).join("\n");
+        truncated = true;
+      }
+      const bytes = Buffer.from(tail, "utf8");
+      if (bytes.byteLength > MAX_DIAGNOSTIC_BYTES) {
+        tail = bytes.subarray(bytes.byteLength - MAX_DIAGNOSTIC_BYTES).toString("utf8").replace(/^\uFFFD+/, "");
+        truncated = true;
+      }
+    },
+    text() {
+      return `${truncated ? "[diagnostics truncated]\n" : ""}${tail}`;
+    },
+  };
+}
+
 async function verifyClosedStdin(command, args, cwd, env) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
-  let diagnostics = "";
-  child.stderr.on("data", (chunk) => { diagnostics += chunk.toString("utf8"); });
+  const diagnostics = diagnosticCollector();
+  child.stderr.on("data", (chunk) => diagnostics.append(chunk));
   let closed = false;
   const close = new Promise((resolveClose, rejectClose) => {
     child.once("error", rejectClose);
@@ -157,7 +182,7 @@ async function verifyClosedStdin(command, args, cwd, env) {
   const graceMs = positiveTimeout(process.env.OPEN_FINANCE_VERIFY_KILL_GRACE_MS, 250);
   const first = await waitForClose(close, timeoutMs);
   if (first !== undefined) {
-    assert.equal(first.code, 0, `Bundled stdio MCP closed-stdin probe failed: ${diagnostics}`);
+    assert.equal(first.code, 0, `Bundled stdio MCP closed-stdin probe failed: ${diagnostics.text()}`);
     return;
   }
 
@@ -167,9 +192,9 @@ async function verifyClosedStdin(command, args, cwd, env) {
     child.kill("SIGKILL");
     await waitForClose(close, graceMs);
   }
-  if (!closed) throw new Error(`Bundled stdio MCP could not be reaped after timeout: ${diagnostics}`);
+  if (!closed) throw new Error(`Bundled stdio MCP could not be reaped after timeout: ${diagnostics.text()}`);
   await close;
-  throw new Error(`Bundled stdio MCP did not exit after closed stdin: ${diagnostics}`);
+  throw new Error(`Bundled stdio MCP did not exit after closed stdin: ${diagnostics.text()}`);
 }
 
 async function verifyServer(command, args, cwd, env) {
