@@ -61,42 +61,54 @@ describe("shared finance contracts", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("redacts secret values from provider errors", () => {
+  it("creates a deterministic safe timeout error without secrets", () => {
     const error = new ProviderError({
       provider: "example",
-      code: "unauthorized",
-      retryable: false,
-      message: "token=secret-123 was rejected",
-      secrets: ["secret-123"],
+      code: "timeout",
+      retryable: true,
     });
 
-    expect(error.message).toBe("token=[REDACTED] was rejected");
+    expect(error.message).toBe("Provider error [example:timeout]");
     expect(error.provider).toBe("example");
-    expect(error.code).toBe("unauthorized");
-    expect(error.retryable).toBe(false);
+    expect(error.code).toBe("timeout");
+    expect(error.retryable).toBe(true);
   });
 
-  it("rejects an unredactable error before exposing a raw credential", () => {
+  it("keeps an opaque raw cause out of public error data", () => {
     const rawCredential = "secret-456";
-    const unsafeOptions = {
+    const error = new ProviderError({
       provider: "example",
-      code: "unauthorized",
+      code: "malformed_response",
       retryable: false,
-      message: `token=${rawCredential} was rejected`,
-      secrets: [],
-    } as unknown as ProviderErrorOptions;
+      cause: new Error(`token=${rawCredential} was rejected`),
+    });
 
+    expect(error.message).toBe("Provider error [example:malformed_response]");
+    expect(error.message).not.toContain(rawCredential);
+    expect(JSON.stringify(error)).not.toContain(rawCredential);
+    expect(Object.keys(error)).not.toContain("cause");
+  });
+
+  it("rejects unsafe provider and code identifiers without echoing them", () => {
+    const unsafeIdentifier = "provider token=secret-789";
+    const unsafeOptions = [
+      { provider: unsafeIdentifier, code: "timeout", retryable: false },
+      { provider: "example", code: unsafeIdentifier, retryable: false },
+    ] as unknown as ProviderErrorOptions[];
+
+    for (const options of unsafeOptions) {
     let thrown: unknown;
     try {
-      new ProviderError(unsafeOptions);
+        new ProviderError(options);
     } catch (error) {
       thrown = error;
     }
 
     expect(thrown).toBeInstanceOf(Error);
-    expect((thrown as Error).message).toBe(
-      "ProviderError requires a non-empty secret set",
-    );
-    expect((thrown as Error).message).not.toContain(rawCredential);
+      expect((thrown as Error).message).toBe(
+        "ProviderError requires safe provider and code identifiers",
+      );
+      expect((thrown as Error).message).not.toContain(unsafeIdentifier);
+    }
   });
 });

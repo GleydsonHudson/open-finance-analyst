@@ -1,28 +1,32 @@
-import { redactSecrets } from "./config.js";
-
 export type ProviderErrorOptions = {
   provider: string;
   code: string;
   retryable: boolean;
-  message: string;
-  secrets: readonly [string, ...string[]];
+  cause?: unknown;
 };
+
+const SAFE_IDENTIFIER = /^[a-z][a-z0-9_-]{0,63}$/;
+
+function createSafeMessage(provider: string, code: string): string {
+  if (!SAFE_IDENTIFIER.test(provider) || !SAFE_IDENTIFIER.test(code)) {
+    throw new Error("ProviderError requires safe provider and code identifiers");
+  }
+
+  return `Provider error [${provider}:${code}]`;
+}
 
 export class ProviderError extends Error {
   readonly provider: string;
   readonly code: string;
   readonly retryable: boolean;
+  readonly #cause: unknown;
 
-  constructor({ provider, code, retryable, message, secrets }: ProviderErrorOptions) {
-    const usableSecrets = secrets.filter((secret) => secret.length > 0);
-    if (usableSecrets.length === 0) {
-      throw new Error("ProviderError requires a non-empty secret set");
-    }
-
-    super(redactSecrets(message, usableSecrets));
+  constructor({ provider, code, retryable, cause }: ProviderErrorOptions) {
+    super(createSafeMessage(provider, code));
     this.name = "ProviderError";
     this.provider = provider;
     this.code = code;
     this.retryable = retryable;
+    this.#cause = cause;
   }
 }
