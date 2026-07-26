@@ -29,6 +29,37 @@ def test_yield_from_price_inverts_periodic_price():
     ) == pytest.approx(0.075, rel=1e-10)
 
 
+@pytest.mark.parametrize("compounding", ["periodic", "continuous"])
+def test_thirty_year_zero_coupon_yield_round_trip(compounding):
+    price = price_from_yield(
+        [100.0],
+        [30.0],
+        annual_yield=0.05,
+        frequency=2,
+        day_count="ACT/365",
+        compounding=compounding,
+    )
+
+    solved = yield_from_price(
+        [100.0],
+        [30.0],
+        price=price,
+        frequency=2,
+        day_count="ACT/365",
+        compounding=compounding,
+    )
+
+    assert solved == pytest.approx(0.05, rel=1e-10, abs=1e-12)
+    assert price_from_yield(
+        [100.0],
+        [30.0],
+        annual_yield=solved,
+        frequency=2,
+        day_count="ACT/365",
+        compounding=compounding,
+    ) == pytest.approx(price, rel=1e-11)
+
+
 def test_bond_cashflows_known_answer_and_conventions():
     result = bond_cashflows(
         face_value=100.0,
@@ -99,5 +130,26 @@ def test_bond_cashflows_rejects_implicit_stub_timing():
             annual_coupon_rate=0.06,
             years_to_maturity=1.1,
             frequency=2,
+            day_count="ACT/365",
+        )
+
+
+@pytest.mark.parametrize(
+    ("face_value", "coupon_rate", "years_to_maturity", "frequency"),
+    [
+        (100.0, 0.05, 1e308, 2),
+        (1e308, 1e308, 1.0, 1),
+        (1e308, 1.0, 1.0, 1),
+    ],
+)
+def test_bond_cashflows_rejects_non_finite_or_unsafe_derived_schedule_values(
+    face_value, coupon_rate, years_to_maturity, frequency
+):
+    with pytest.raises(ValueError):
+        bond_cashflows(
+            face_value=face_value,
+            coupon_rate=coupon_rate,
+            years_to_maturity=years_to_maturity,
+            frequency=frequency,
             day_count="ACT/365",
         )

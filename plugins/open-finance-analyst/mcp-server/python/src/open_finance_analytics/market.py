@@ -131,6 +131,7 @@ def fetch_history(
     conventions = _conventions(interval, missing_data_policy)
     try:
         payload = provider.fetch_history(normalized_symbol, start, end, interval)
+        rows = list(_provider_rows(payload))
     except Exception:
         return {
             "available": False,
@@ -145,12 +146,15 @@ def fetch_history(
 
     observations: list[dict[str, object]] = []
     seen: set[str] = set()
-    for raw_timestamp, raw_value in _provider_rows(payload):
+    for raw_timestamp, raw_value in rows:
         if raw_timestamp is None or raw_value is None:
             if missing_data_policy == "drop":
                 continue
             raise ValueError("provider history contains missing data")
         timestamp = _normalize_timestamp(raw_timestamp)
+        observation_time = _parse_boundary(timestamp, "timestamp")
+        if observation_time < start_time or observation_time >= end_time:
+            raise ValueError("provider history contains an observation outside the requested window")
         if isinstance(raw_value, bool):
             raise ValueError("provider history contains an invalid value")
         try:

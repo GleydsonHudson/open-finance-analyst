@@ -7,6 +7,7 @@ from typing import Any
 
 DAY_COUNTS = {"ACT/360", "ACT/365", "30/360"}
 COMPOUNDING = {"continuous", "periodic", "simple"}
+MAX_BOND_PERIODS = 100_000
 
 
 def _validate_conventions(frequency: int, day_count: str, compounding: str) -> None:
@@ -78,6 +79,29 @@ def _discount_factor(annual_yield: float, time: float, frequency: int, compoundi
     return 1.0 / (1.0 + annual_yield * time)
 
 
+def _solver_price(
+    cashflows: list[float],
+    times: list[float],
+    annual_yield: float,
+    frequency: int,
+    compounding: str,
+) -> float:
+    """Return a non-negative price, treating domain-edge overflow as positive infinity."""
+
+    total = 0.0
+    for cashflow, time in zip(cashflows, times):
+        try:
+            term = cashflow * _discount_factor(annual_yield, time, frequency, compounding)
+        except (OverflowError, ZeroDivisionError):
+            return math.inf
+        if math.isinf(term):
+            return math.inf
+        total += term
+        if math.isinf(total):
+            return math.inf
+    return total
+
+
 def price_from_yield(
     cashflows: Iterable[object],
     times: Iterable[object],
@@ -124,67 +148,81 @@ def yield_from_price(
     if not math.isfinite(target) or target <= 0:
         raise ValueError("price must be finite and positive")
 
-    if compounding == "periodic":
-        lower = -float(frequency) + max(1e-12, frequency * 1e-12)
-    elif compounding == "simple":
-        lower = -1.0 / max(normalized_times) + 1e-12
-    else:
-        lower = -1.0
-        while price_from_yield(
-            normalized_cashflows,
-            normalized_times,
-            lower,
-            frequency,
-            day_count,
-            compounding,
-        ) < target:
-            lower *= 2.0
-            if lower < -1e6:
-                raise ValueError("price has no yield in the supported domain")
-
-    lower_price = price_from_yield(
-        normalized_cashflows,
-        normalized_times,
-        lower,
-        frequency,
-        day_count,
-        compounding,
+    zero_price = _solver_price(
+        normalized_cashflows, normalized_times, 0.0, frequency, compounding
     )
-    if lower_price < target:
-        raise ValueError("price has no yield in the supported domain")
+    residual_tolerance = max(1e-12, target * 1e-12)
+    if abs(zero_price - target) <= residual_tolerance:
+        return 0.0
 
-    upper = 0.1
-    while price_from_yield(
-        normalized_cashflows,
-        normalized_times,
-        upper,
-        frequency,
-        day_count,
-        compounding,
-    ) > target:
-        upper = upper * 2.0 + 0.1
-        if upper > 1e6:
-            raise ValueError("price has no yield in the supported domain")
+    if zero_price > target:
+        lower = 0.0
+        upper = 0.1
+        while _solver_price(
+            normalized_cashflows, normalized_times, upper, frequency, compounding
+        ) > target:
+            upper *= 2.0
+            if not math.isfinite(upper) or upper > 1e6:
+                raise ValueError("price has no yield in the supported domain")
+    else:
+        upper = 0.0
+        if compounding == "periodic":
+            domain_lower = -float(frequency)
+            lower = max(-0.1, domain_lower / 2.0)
+            while _solver_price(
+                normalized_cashflows, normalized_times, lower, frequency, compounding
+            ) < target:
+                next_lower = (lower + domain_lower) / 2.0
+                if next_lower == lower:
+                    raise ValueError("price has no yield in the supported domain")
+                lower = next_lower
+        elif compounding == "simple":
+            domain_lower = -1.0 / max(normalized_times)
+            lower = domain_lower / 2.0
+            while _solver_price(
+                normalized_cashflows, normalized_times, lower, frequency, compounding
+            ) < target:
+                next_lower = (lower + domain_lower) / 2.0
+                if next_lower == lower:
+                    raise ValueError("price has no yield in the supported domain")
+                lower = next_lower
+        else:
+            lower = -0.1
+            while _solver_price(
+                normalized_cashflows, normalized_times, lower, frequency, compounding
+            ) < target:
+                lower *= 2.0
+                if not math.isfinite(lower) or lower < -1e6:
+                    raise ValueError("price has no yield in the supported domain")
 
-    for _ in range(200):
-        midpoint = (lower + upper) / 2.0
-        midpoint_price = price_from_yield(
-            normalized_cashflows,
-            normalized_times,
-            midpoint,
-            frequency,
-            day_count,
-            compounding,
+    midpoint = 0.0
+    midpoint_price = zero_price
+    for _ in range(256):
+        midpoint = lower + (upper - lower) / 2.0
+        if midpoint == lower or midpoint == upper:
+            break
+        midpoint_price = _solver_price(
+            normalized_cashflows, normalized_times, midpoint, frequency, compounding
         )
-        if abs(midpoint_price - target) <= max(1e-12, target * 1e-13):
+        if math.isfinite(midpoint_price) and abs(midpoint_price - target) <= residual_tolerance:
             return midpoint
         if midpoint_price > target:
             lower = midpoint
         else:
             upper = midpoint
-    result = (lower + upper) / 2.0
-    if not math.isfinite(result):
-        raise ValueError("yield solution is non-finite")
+
+    candidates = []
+    for candidate in (lower, midpoint, upper):
+        candidate_price = _solver_price(
+            normalized_cashflows, normalized_times, candidate, frequency, compounding
+        )
+        if math.isfinite(candidate_price):
+            candidates.append((abs(candidate_price - target), candidate))
+    if not candidates:
+        raise ValueError("yield solver did not converge to a finite result")
+    residual, result = min(candidates)
+    if not math.isfinite(result) or residual > residual_tolerance:
+        raise ValueError("yield solver did not converge to the requested price")
     return result
 
 
@@ -209,12 +247,19 @@ def bond_cashflows(
     coupon = _non_negative_finite(selected_coupon, "coupon_rate")
     maturity = _positive_finite(years_to_maturity, "years_to_maturity")
     raw_periods = maturity * frequency
+    if not math.isfinite(raw_periods) or raw_periods > MAX_BOND_PERIODS:
+        raise ValueError("derived bond period count is invalid or unsafe")
     periods = round(raw_periods)
     if periods < 1 or not math.isclose(raw_periods, periods, rel_tol=0.0, abs_tol=1e-10):
         raise ValueError("years_to_maturity requires an explicit stub schedule")
     periodic_coupon = face * coupon / frequency
+    if not math.isfinite(periodic_coupon):
+        raise ValueError("derived coupon amount is non-finite")
+    final_cashflow = periodic_coupon + face
+    if not math.isfinite(final_cashflow):
+        raise ValueError("derived final cashflow is non-finite")
     cashflows = [periodic_coupon for _ in range(periods)]
-    cashflows[-1] += face
+    cashflows[-1] = final_cashflow
     times = [period / frequency for period in range(1, periods + 1)]
     return {
         "cashflows": cashflows,

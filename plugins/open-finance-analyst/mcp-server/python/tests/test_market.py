@@ -116,6 +116,47 @@ def test_fetch_history_returns_structured_unavailability_without_fallback_data()
     }
 
 
+def test_fetch_history_redacts_failure_raised_while_materializing_lazy_rows():
+    def lazy_rows():
+        yield {"timestamp": "2024-01-02T00:00:00Z", "close": 100.0}
+        raise RuntimeError("secret lazy-provider detail")
+
+    result = fetch_history(
+        "ABC",
+        "2024-01-01",
+        "2024-01-04",
+        interval="1d",
+        missing_data_policy="reject",
+        provider=StubProvider(lazy_rows()),
+    )
+
+    assert result["available"] is False
+    assert result["observations"] == []
+    assert result["error"] == {
+        "code": "MARKET_DATA_UNAVAILABLE",
+        "message": "Market history is unavailable",
+    }
+    assert "secret" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    ["2023-12-31T23:59:59Z", "2024-01-04T00:00:00Z"],
+)
+def test_fetch_history_rejects_observations_outside_start_inclusive_end_exclusive_window(
+    timestamp,
+):
+    with pytest.raises(ValueError):
+        fetch_history(
+            "ABC",
+            "2024-01-01",
+            "2024-01-04",
+            interval="1d",
+            missing_data_policy="reject",
+            provider=StubProvider([{"timestamp": timestamp, "close": 100.0}]),
+        )
+
+
 @pytest.mark.parametrize(
     "rows",
     [
