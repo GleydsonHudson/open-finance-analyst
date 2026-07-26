@@ -1,0 +1,8 @@
+- request: "Compare Apple valuation with its latest filings"
+  expected_skill: "analyze-company"
+- request: "Stress my EUR portfolio if USD falls 10 percent"
+  expected_skill: "analyze-financial-risk"
+- request: "Compare Tesouro IPCA with a ten-year Treasury"
+  expected_skill: "analyze-public-bonds"
+- request: "Configure the optional Python analytics environment"
+  expected_skill: "setup-finance-data"

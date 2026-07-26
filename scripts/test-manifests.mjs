@@ -15,7 +15,7 @@ assert.equal(marketplace.name, "open-finance-analyst");
 assert.equal(marketplace.plugins[0].name, "open-finance-analyst");
 assert.equal(plugin.name, "open-finance-analyst");
 assert.equal(plugin.license, "Apache-2.0");
-assert.equal(plugin.skills, undefined, "plugin manifest must not declare absent skills");
+assert.equal(plugin.skills, "./skills/");
 assert.equal(packageJson.engines.node, ">=18");
 assert.match(readme, /macOS, Windows, and Linux/);
 assert.equal(existsSync(join(root, "docs/superpowers")), false);

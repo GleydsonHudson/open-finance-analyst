@@ -1,0 +1,4 @@
+interface:
+  display_name: "Open Finance Analyst"
+  short_description: "Route financial research to focused specialists"
+  default_prompt: "Use $open-finance-analyst to plan and route my financial research request."

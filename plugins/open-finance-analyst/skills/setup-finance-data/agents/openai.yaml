@@ -1,0 +1,4 @@
+interface:
+  display_name: "Set Up Finance Data"
+  short_description: "Inspect and configure finance data capabilities"
+  default_prompt: "Use $setup-finance-data to inspect and configure my finance data capabilities."
