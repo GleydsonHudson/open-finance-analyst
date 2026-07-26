@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analyze Company"
+  short_description: "Analyze company fundamentals and valuation"
+  default_prompt: "Use $analyze-company to assess a public company with filing-backed valuation scenarios."

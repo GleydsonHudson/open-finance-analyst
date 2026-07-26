@@ -68,5 +68,17 @@
     "provided_fields": ["asset", "objective", "as-of date", "base currency"],
     "expected_skills": ["analyze-portfolio", "analyze-financial-risk"],
     "expected_questions": []
+  },
+  {
+    "request": "Analyze GDP and inflation with the latest available macroeconomic series",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["analyze-macroeconomics"],
+    "expected_questions": []
+  },
+  {
+    "request": "Research how a market event changed the semiconductor sector",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["research-financial-markets"],
+    "expected_questions": []
   }
 ]

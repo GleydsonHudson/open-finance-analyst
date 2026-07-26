@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analyze Macroeconomics"
+  short_description: "Analyze macro series with vintage controls"
+  default_prompt: "Use $analyze-macroeconomics to analyze an economic question with frequency and vintage controls."

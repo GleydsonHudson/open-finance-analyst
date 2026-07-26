@@ -1,0 +1,4 @@
+interface:
+  display_name: "Research Financial Markets"
+  short_description: "Research markets with source provenance"
+  default_prompt: "Use $research-financial-markets to research a market theme from traceable primary sources."

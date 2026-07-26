@@ -1,0 +1,4 @@
+interface:
+  display_name: "Screen Financial Assets"
+  short_description: "Screen assets with reproducible criteria"
+  default_prompt: "Use $screen-financial-assets to rank a defined asset universe with explicit missing-data rules."
