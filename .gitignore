@@ -1,0 +1,11 @@
+.worktrees/
+.superpowers/
+node_modules/
+.venv/
+.env
+dist/
+coverage/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
