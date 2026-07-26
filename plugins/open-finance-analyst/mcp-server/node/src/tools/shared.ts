@@ -61,6 +61,16 @@ export function toolError(code: string, message: string, setupCommand?: string):
 }
 
 export function safeToolError(error: unknown): CallToolResult {
+  if (error instanceof Error) {
+    const sheetGateCodes: Record<string, string> = {
+      "Google Sheets write approval is required": "SHEETS_WRITE_APPROVAL_REQUIRED",
+      "Google Sheets writes are disabled": "SHEETS_WRITES_DISABLED",
+      "Google Sheets writes require OAuth": "SHEETS_OAUTH_REQUIRED",
+      "Current interaction confirmation is required": "CURRENT_INTERACTION_REQUIRED",
+    };
+    const code = sheetGateCodes[error.message];
+    if (code) return toolError(code, error.message);
+  }
   if (error !== null && typeof error === "object" && "code" in error && typeof error.code === "string") {
     return toolError(error.code.toUpperCase(), "Financial data provider request failed");
   }

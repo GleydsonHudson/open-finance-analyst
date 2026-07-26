@@ -4,6 +4,8 @@ export type AppConfig = {
   secUserAgent?: string;
   fredApiKey?: string;
   googleApplicationCredentials?: string;
+  googleSheetsInteractionToken?: string;
+  googleSheetsOAuthAccessToken?: string;
   googleSheetsWriteEnabled: boolean;
   premiumProviderApiKey?: string;
   premiumProviderBaseUrl?: string;
@@ -15,6 +17,8 @@ export const EnvironmentSchema = z.object({
   SEC_USER_AGENT: z.string().optional(),
   FRED_API_KEY: z.string().optional(),
   GOOGLE_APPLICATION_CREDENTIALS: z.string().optional(),
+  GOOGLE_SHEETS_INTERACTION_TOKEN: z.string().optional(),
+  GOOGLE_SHEETS_OAUTH_ACCESS_TOKEN: z.string().optional(),
   GOOGLE_SHEETS_WRITE_ENABLED: z.enum(["true", "false"]).optional().default("false"),
   PREMIUM_PROVIDER_API_KEY: z.string().optional(),
   PREMIUM_PROVIDER_BASE_URL: z.string().optional(),
@@ -26,6 +30,8 @@ export const ConfigSchema = EnvironmentSchema.transform(
       secUserAgent: environment.SEC_USER_AGENT,
       fredApiKey: environment.FRED_API_KEY,
       googleApplicationCredentials: environment.GOOGLE_APPLICATION_CREDENTIALS,
+      googleSheetsInteractionToken: environment.GOOGLE_SHEETS_INTERACTION_TOKEN,
+      googleSheetsOAuthAccessToken: environment.GOOGLE_SHEETS_OAUTH_ACCESS_TOKEN,
       googleSheetsWriteEnabled: environment.GOOGLE_SHEETS_WRITE_ENABLED === "true",
       premiumProviderApiKey: environment.PREMIUM_PROVIDER_API_KEY,
       premiumProviderBaseUrl: environment.PREMIUM_PROVIDER_BASE_URL,

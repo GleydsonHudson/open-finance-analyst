@@ -22315,9 +22315,6 @@ var require_unzip2 = __commonJS({
   }
 });
 
-// src/index.ts
-import { spawnSync } from "child_process";
-
 // ../../../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 import process2 from "process";
 
@@ -32599,6 +32596,8 @@ var EnvironmentSchema = external_exports.object({
   SEC_USER_AGENT: external_exports.string().optional(),
   FRED_API_KEY: external_exports.string().optional(),
   GOOGLE_APPLICATION_CREDENTIALS: external_exports.string().optional(),
+  GOOGLE_SHEETS_INTERACTION_TOKEN: external_exports.string().optional(),
+  GOOGLE_SHEETS_OAUTH_ACCESS_TOKEN: external_exports.string().optional(),
   GOOGLE_SHEETS_WRITE_ENABLED: external_exports.enum(["true", "false"]).optional().default("false"),
   PREMIUM_PROVIDER_API_KEY: external_exports.string().optional(),
   PREMIUM_PROVIDER_BASE_URL: external_exports.string().optional()
@@ -32608,6 +32607,8 @@ var ConfigSchema = EnvironmentSchema.transform(
     secUserAgent: environment.SEC_USER_AGENT,
     fredApiKey: environment.FRED_API_KEY,
     googleApplicationCredentials: environment.GOOGLE_APPLICATION_CREDENTIALS,
+    googleSheetsInteractionToken: environment.GOOGLE_SHEETS_INTERACTION_TOKEN,
+    googleSheetsOAuthAccessToken: environment.GOOGLE_SHEETS_OAUTH_ACCESS_TOKEN,
     googleSheetsWriteEnabled: environment.GOOGLE_SHEETS_WRITE_ENABLED === "true",
     premiumProviderApiKey: environment.PREMIUM_PROVIDER_API_KEY,
     premiumProviderBaseUrl: environment.PREMIUM_PROVIDER_BASE_URL
@@ -32617,11 +32618,501 @@ function loadConfig(environment = process.env) {
   return ConfigSchema.parse(environment);
 }
 
+// src/runtime.ts
+import { timingSafeEqual } from "crypto";
+
+// src/errors.ts
+var SAFE_IDENTIFIER = /^[a-z][a-z0-9_-]{0,63}$/;
+function createSafeMessage(provider, code) {
+  if (typeof provider !== "string" || typeof code !== "string" || !SAFE_IDENTIFIER.test(provider) || !SAFE_IDENTIFIER.test(code)) {
+    throw new Error("ProviderError requires safe provider and code identifiers");
+  }
+  return `Provider error [${provider}:${code}]`;
+}
+var ProviderError = class extends Error {
+  provider;
+  code;
+  retryable;
+  #cause;
+  constructor({ provider, code, retryable, cause }) {
+    super(createSafeMessage(provider, code));
+    this.name = "ProviderError";
+    this.provider = provider;
+    this.code = code;
+    this.retryable = retryable;
+    this.#cause = cause;
+  }
+};
+
+// src/quality.ts
+var DATA_QUALITY_VALUES = [
+  "verified",
+  "partial",
+  "stale",
+  "estimated",
+  "unavailable"
+];
+var DataQualitySchema = external_exports.enum(DATA_QUALITY_VALUES);
+
+// src/contracts.ts
+var SourceRefSchema = external_exports.object({
+  provider: external_exports.string(),
+  url: external_exports.string(),
+  retrievedAt: external_exports.string(),
+  asOf: external_exports.string().optional()
+});
+var MoneySchema = external_exports.object({
+  amount: external_exports.number(),
+  currency: external_exports.string()
+}).strict();
+var ObservationSchema = external_exports.object({
+  date: external_exports.string(),
+  value: external_exports.number().nullable(),
+  unit: external_exports.string()
+});
+var PositionSchema = external_exports.object({
+  symbol: external_exports.string(),
+  quantity: external_exports.number(),
+  currency: external_exports.string(),
+  costBasis: MoneySchema.optional()
+}).strict();
+var PortfolioSchema = external_exports.object({
+  baseCurrency: external_exports.string(),
+  taxResidence: external_exports.string().optional(),
+  positions: external_exports.array(PositionSchema)
+}).strict();
+function toolEnvelopeSchema(dataSchema) {
+  return external_exports.object({
+    data: dataSchema,
+    quality: DataQualitySchema,
+    sources: external_exports.array(SourceRefSchema).min(1),
+    retrievedAt: external_exports.string(),
+    warnings: external_exports.array(external_exports.string())
+  });
+}
+var ToolEnvelopeSchema = toolEnvelopeSchema(external_exports.unknown());
+
+// src/providers/http.ts
+var DEFAULT_TIMEOUT_MS = 1e4;
+var DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+async function readBoundedResponseBody(response, { maxResponseBytes, responseTooLargeError, signal, timeoutError }) {
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+  let rejectOnAbort;
+  const aborted2 = new Promise((_resolve, reject) => {
+    rejectOnAbort = reject;
+  });
+  const onAbort = () => {
+    rejectOnAbort?.(timeoutError());
+    void reader.cancel().catch(() => void 0);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  if (signal.aborted) {
+    signal.removeEventListener("abort", onAbort);
+    try {
+      await reader.cancel();
+    } catch {
+    } finally {
+      reader.releaseLock();
+    }
+    throw timeoutError();
+  }
+  try {
+    while (true) {
+      const { done, value } = await Promise.race([reader.read(), aborted2]);
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxResponseBytes) {
+        const error2 = responseTooLargeError();
+        try {
+          await reader.cancel();
+        } catch {
+        }
+        throw error2;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+function retryDelay(response, attempt) {
+  const retryAfter = Number(response.headers.get("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter >= 0) {
+    return Math.min(retryAfter * 1e3, 2e3);
+  }
+  return Math.min(100 * 2 ** attempt, 2e3);
+}
+var HttpClient = class {
+  #clock;
+  #fetch;
+  #headers;
+  #maxResponseBytes;
+  #maxRetries;
+  #minIntervalMs;
+  #provider;
+  #sleep;
+  #timeoutMs;
+  #nextRequestAt = 0;
+  constructor({
+    clock = Date.now,
+    fetch: fetch2,
+    headers,
+    maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+    maxRetries = 2,
+    minIntervalMs = 0,
+    provider,
+    sleep = (milliseconds) => new Promise((resolve3) => setTimeout(resolve3, milliseconds)),
+    timeoutMs = DEFAULT_TIMEOUT_MS
+  }) {
+    this.#clock = clock;
+    this.#fetch = fetch2;
+    this.#headers = new Headers(headers);
+    this.#maxResponseBytes = maxResponseBytes;
+    this.#maxRetries = maxRetries;
+    this.#minIntervalMs = minIntervalMs;
+    this.#provider = provider;
+    this.#sleep = sleep;
+    this.#timeoutMs = timeoutMs;
+  }
+  async getJson(url) {
+    const text = await this.request(url);
+    try {
+      return JSON.parse(text);
+    } catch (cause) {
+      throw new ProviderError({ provider: this.#provider, code: "invalid_response", retryable: false, cause });
+    }
+  }
+  getText(url) {
+    return this.request(url);
+  }
+  async request(url) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (cause) {
+      throw new ProviderError({ provider: this.#provider, code: "invalid_url", retryable: false, cause });
+    }
+    if (parsed.protocol !== "https:") {
+      throw new ProviderError({ provider: this.#provider, code: "invalid_url", retryable: false });
+    }
+    for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
+      await this.waitForRateLimit();
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.#timeoutMs);
+      let response;
+      try {
+        response = await this.#fetch(parsed, { headers: this.#headers, signal: controller.signal });
+      } catch (cause) {
+        clearTimeout(timeout);
+        const timedOut = controller.signal.aborted;
+        throw new ProviderError({
+          provider: this.#provider,
+          code: timedOut ? "timeout" : "network_error",
+          retryable: timedOut,
+          cause
+        });
+      }
+      const retryableStatus = response.status === 429 || response.status >= 500;
+      if (retryableStatus && attempt < this.#maxRetries) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
+        await this.#sleep(retryDelay(response, attempt));
+        continue;
+      }
+      if (!response.ok) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
+        throw new ProviderError({
+          provider: this.#provider,
+          code: retryableStatus ? "upstream_unavailable" : "upstream_rejected",
+          retryable: retryableStatus
+        });
+      }
+      const declaredLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > this.#maxResponseBytes) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
+        throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
+      }
+      try {
+        return await readBoundedResponseBody(response, {
+          maxResponseBytes: this.#maxResponseBytes,
+          responseTooLargeError: () => new ProviderError({
+            provider: this.#provider,
+            code: "response_too_large",
+            retryable: false
+          }),
+          signal: controller.signal,
+          timeoutError: () => new ProviderError({ provider: this.#provider, code: "timeout", retryable: true })
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    throw new ProviderError({ provider: this.#provider, code: "upstream_unavailable", retryable: true });
+  }
+  async waitForRateLimit() {
+    const now = this.#clock();
+    const scheduledAt = Math.max(now, this.#nextRequestAt);
+    this.#nextRequestAt = scheduledAt + this.#minIntervalMs;
+    if (scheduledAt > now) {
+      await this.#sleep(scheduledAt - now);
+    }
+  }
+};
+async function withCache(cache, key, ttlMs, load) {
+  const cached2 = await cache.get(key);
+  if (cached2 !== void 0) {
+    return cached2;
+  }
+  const value = await load();
+  await cache.set(key, value, ttlMs);
+  return value;
+}
+function seriesQuality(observations) {
+  const partial2 = observations.some(({ value }) => value === null);
+  return {
+    quality: partial2 ? "partial" : "verified",
+    warnings: partial2 ? ["Series contains missing observations"] : []
+  };
+}
+function isoNow() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function parseProviderPayload(schema, value, provider) {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw new ProviderError({ provider, code: "invalid_response", retryable: false, cause: result.error });
+  }
+  return result.data;
+}
+
+// src/portfolio/csv.ts
+var ALIASES = {
+  symbol: ["symbol", "ticker", "asset", "ativo", "titolo"],
+  quantity: ["quantity", "qty", "shares", "quantidade", "quantita"],
+  currency: ["currency", "ccy", "moeda", "valuta"],
+  costBasisAmount: ["cost basis", "costbasis", "cost basis amount", "average price", "avg price", "preco medio", "prezzo medio"],
+  costBasisCurrency: ["cost basis currency", "costbasiscurrency", "cost currency", "moeda do custo", "valuta di carico"]
+};
+function normalize(value) {
+  return String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+}
+function parsePortfolioNumber(value, label) {
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) return value;
+    throw new Error(`${label} must be finite`);
+  }
+  const raw = String(value ?? "").trim().replace(/\s+/g, "");
+  if (!/^[+-]?\d+(?:[.,]\d+)*$/.test(raw)) throw new Error(`${label} is not a valid number`);
+  const commas = (raw.match(/,/g) ?? []).length;
+  const dots = (raw.match(/\./g) ?? []).length;
+  if (commas && dots) {
+    if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d+$/.test(raw)) return Number(raw.replace(/,/g, ""));
+    if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d+$/.test(raw)) return Number(raw.replace(/\./g, "").replace(",", "."));
+    throw new Error(`${label} has an ambiguous number format`);
+  }
+  const separator = commas ? "," : dots ? "." : void 0;
+  if (separator) {
+    if ((separator === "," ? commas : dots) !== 1 || raw.length - raw.lastIndexOf(separator) - 1 === 3) {
+      throw new Error(`${label} has an ambiguous number format`);
+    }
+  }
+  const result = Number(raw.replace(",", "."));
+  if (!Number.isFinite(result)) throw new Error(`${label} must be finite`);
+  return result;
+}
+function parsePortfolioRows(rows, options) {
+  if (!rows[0]) throw new Error("Portfolio import requires a header row");
+  const columns = /* @__PURE__ */ new Map();
+  rows[0].forEach((header, index) => {
+    const field = Object.keys(ALIASES).find((candidate) => ALIASES[candidate].includes(normalize(header)));
+    if (!field) return;
+    if (columns.has(field)) throw new Error(`Multiple columns map to ${field}`);
+    columns.set(field, index);
+  });
+  for (const field of ["symbol", "quantity", "currency"]) {
+    if (!columns.has(field)) throw new Error(`Portfolio import requires a ${field} column`);
+  }
+  const positions = [];
+  rows.slice(1).forEach((row, offset) => {
+    if (row.every((cell) => cell === null || String(cell).trim() === "")) return;
+    const read2 = (field) => row[columns.get(field) ?? -1] ?? null;
+    const symbol = String(read2("symbol")).trim();
+    const currency = String(read2("currency")).trim().toUpperCase();
+    if (!symbol || !currency) throw new Error(`Portfolio row ${offset + 2} has empty required text`);
+    const position = {
+      symbol,
+      quantity: parsePortfolioNumber(read2("quantity"), `Portfolio row ${offset + 2} quantity`),
+      currency
+    };
+    const cost = read2("costBasisAmount");
+    if (cost !== null && String(cost).trim() !== "") {
+      position.costBasis = {
+        amount: parsePortfolioNumber(cost, `Portfolio row ${offset + 2} cost basis`),
+        currency: String(read2("costBasisCurrency") || currency).trim().toUpperCase()
+      };
+    }
+    positions.push(PositionSchema.parse(position));
+  });
+  return PortfolioSchema.parse({ ...options, positions });
+}
+function parseCsv(text) {
+  const first = text.split(/\r?\n/, 1)[0] ?? "";
+  const delimiter = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ";" : ",";
+  const rows = [];
+  let row = [], cell = "";
+  let state = "unquoted";
+  for (let index = 0; index <= text.length; index += 1) {
+    const char = text[index];
+    if (state === "quoted") {
+      if (char === void 0) throw new Error("CSV contains an unterminated quote");
+      if (char === '"') state = "after-quote";
+      else cell += char;
+      continue;
+    }
+    if (state === "after-quote" && char === '"') {
+      cell += '"';
+      state = "quoted";
+      continue;
+    }
+    if (char === '"') {
+      if (state !== "unquoted" || cell !== "") throw new Error("CSV contains malformed quote placement");
+      state = "quoted";
+      continue;
+    }
+    const boundary = char === delimiter || char === "\n" || char === "\r" || char === void 0;
+    if (state === "after-quote" && !boundary) throw new Error("CSV contains text after a closing quote");
+    if (!boundary) {
+      cell += char;
+      continue;
+    }
+    row.push(cell);
+    cell = "";
+    state = "unquoted";
+    if (char === delimiter) continue;
+    if (char === "\r" && text[index + 1] === "\n") index += 1;
+    rows.push(row);
+    row = [];
+  }
+  return rows;
+}
+function parseCsvPortfolio(input, options) {
+  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+  if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("CSV portfolio exceeds the 10 MiB limit");
+  const text = typeof input === "string" ? input : new TextDecoder("utf-8", { fatal: true }).decode(input);
+  return parsePortfolioRows(parseCsv(text.replace(/^\uFEFF/, "")), options);
+}
+
+// src/portfolio/google-sheets.ts
+var MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+var DEFAULT_TIMEOUT_MS2 = 1e4;
+var ValuesSchema = external_exports.object({ values: external_exports.array(external_exports.array(external_exports.union([external_exports.string(), external_exports.number(), external_exports.boolean(), external_exports.null()]))) });
+var UpdateSchema = external_exports.object({ updatedRows: external_exports.number().int().nonnegative().default(0) });
+var GoogleSheetsPortfolio = class {
+  #auth;
+  #config;
+  #fetch;
+  #isCurrentInteractionToken;
+  #timeoutMs;
+  constructor(options) {
+    this.#auth = options.auth;
+    this.#config = options.config;
+    this.#fetch = options.fetch;
+    this.#isCurrentInteractionToken = options.isCurrentInteractionToken;
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS2;
+  }
+  async readPositions(input) {
+    const payload = ValuesSchema.parse(await this.request(input.spreadsheetId, input.range, "GET"));
+    return parsePortfolioRows(payload.values, {
+      baseCurrency: input.baseCurrency,
+      ...input.taxResidence ? { taxResidence: input.taxResidence } : {}
+    });
+  }
+  async writePositions(input, approval) {
+    if (!approval.writeApproved) throw new Error("Google Sheets write approval is required");
+    if (!this.#config.googleSheetsWriteEnabled) throw new Error("Google Sheets writes are disabled");
+    if (this.#auth.kind !== "oauth") throw new Error("Google Sheets writes require OAuth");
+    if (!approval.interactionToken || !this.#isCurrentInteractionToken(approval.interactionToken)) {
+      throw new Error("Current interaction confirmation is required");
+    }
+    const portfolio = PortfolioSchema.parse(input.portfolio);
+    const values = [["symbol", "quantity", "currency", "costBasis", "costBasisCurrency"]];
+    for (const position of portfolio.positions) {
+      values.push([
+        position.symbol,
+        position.quantity,
+        position.currency,
+        position.costBasis?.amount ?? "",
+        position.costBasis?.currency ?? ""
+      ]);
+    }
+    return UpdateSchema.parse(await this.request(input.spreadsheetId, input.range, "PUT", {
+      majorDimension: "ROWS",
+      values
+    }));
+  }
+  async request(spreadsheetId, range, method, body) {
+    if (!spreadsheetId || !range) throw new Error("Spreadsheet id and range are required");
+    const query = method === "GET" ? "majorDimension=ROWS" : "valueInputOption=RAW";
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?${query}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.#timeoutMs);
+    try {
+      const response = await this.#fetch(url, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.#auth.accessToken}`,
+          ...body === void 0 ? {} : { "content-type": "application/json" }
+        },
+        signal: controller.signal,
+        ...body === void 0 ? {} : { body: JSON.stringify(body) }
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error("Google Sheets request failed");
+      }
+      const declaredLength = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+        await response.body?.cancel();
+        throw new Error("Google Sheets response exceeds the 10 MiB limit");
+      }
+      const text = await readBoundedResponseBody(response, {
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+        responseTooLargeError: () => new Error("Google Sheets response exceeds the 10 MiB limit"),
+        signal: controller.signal,
+        timeoutError: () => new Error("Google Sheets request timed out")
+      });
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error("Google Sheets returned invalid JSON");
+      }
+    } catch (cause) {
+      if (controller.signal.aborted) throw new Error("Google Sheets request timed out", { cause });
+      throw cause;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+};
+
 // src/python-client.ts
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { dirname as dirname2, resolve } from "path";
-var DEFAULT_TIMEOUT_MS = 2e3;
+var DEFAULT_TIMEOUT_MS3 = 2e3;
 var MAX_MESSAGE_BYTES = 65536;
 var SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 function errorResponse(id, code, message) {
@@ -32688,7 +33179,7 @@ var PythonAnalyticsClient = class {
       ".venv",
       process.platform === "win32" ? "Scripts/python.exe" : "bin/python"
     );
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS3;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("timeoutMs must be positive and finite");
     this.#command = options.command ?? defaultCommand;
     this.#args = options.args ?? ["-m", "open_finance_analytics"];
@@ -32852,6 +33343,86 @@ var PythonAnalyticsClient = class {
     }
   }
 };
+
+// src/tools/premium.ts
+var MAX_RESPONSE_BYTES2 = 10 * 1024 * 1024;
+function createPremiumFallback(options) {
+  const baseUrl = new URL(options.baseUrl);
+  if (baseUrl.protocol !== "https:") throw new Error("Premium provider base URL must use HTTPS");
+  const endpoint = new URL(options.kind === "macro" ? "macro-series" : "market-history", baseUrl).toString();
+  return {
+    name: `configured-premium-${options.kind}`,
+    async run(input) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1e4);
+      try {
+        const response = await options.fetch(endpoint, {
+          method: "POST",
+          headers: { authorization: `Bearer ${options.apiKey}`, "content-type": "application/json" },
+          body: JSON.stringify(input),
+          signal: controller.signal
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw new Error("Premium provider request failed");
+        }
+        const text = await readBoundedResponseBody(response, {
+          maxResponseBytes: MAX_RESPONSE_BYTES2,
+          responseTooLargeError: () => new Error("Premium provider response is too large"),
+          signal: controller.signal,
+          timeoutError: () => new Error("Premium provider request timed out")
+        });
+        return ToolEnvelopeSchema.parse(JSON.parse(text));
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  };
+}
+
+// src/runtime.ts
+function currentTokenVerifier(expected) {
+  return (candidate) => {
+    if (expected === void 0) return false;
+    const left = Buffer.from(candidate);
+    const right = Buffer.from(expected);
+    return left.byteLength === right.byteLength && timingSafeEqual(left, right);
+  };
+}
+async function callPython(method, params) {
+  const client = new PythonAnalyticsClient();
+  try {
+    return await client.call(method, params);
+  } finally {
+    await client.close();
+  }
+}
+function createRuntimeDependencies(config2, options = {}) {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  const premiumConfigured = Boolean(config2.premiumProviderApiKey && config2.premiumProviderBaseUrl);
+  const fallbacks = premiumConfigured ? {
+    macro: createPremiumFallback({ apiKey: config2.premiumProviderApiKey, baseUrl: config2.premiumProviderBaseUrl, fetch: fetcher, kind: "macro" }),
+    market: createPremiumFallback({ apiKey: config2.premiumProviderApiKey, baseUrl: config2.premiumProviderBaseUrl, fetch: fetcher, kind: "market" })
+  } : void 0;
+  const sheets = config2.googleSheetsOAuthAccessToken ? new GoogleSheetsPortfolio({
+    auth: { kind: "oauth", accessToken: config2.googleSheetsOAuthAccessToken },
+    config: config2,
+    fetch: fetcher,
+    isCurrentInteractionToken: currentTokenVerifier(config2.googleSheetsInteractionToken)
+  }) : void 0;
+  const pythonAvailable = async () => {
+    const response = await callPython("health", {});
+    return response.ok && response.result !== null && typeof response.result === "object" && "python" in response.result && response.result.python === true;
+  };
+  return {
+    fallbacks,
+    fetch: fetcher,
+    pythonAvailable,
+    pythonCall: callPython,
+    sheets,
+    workspaceRoot: options.workspaceRoot ?? process.cwd()
+  };
+}
 
 // ../../../../node_modules/zod/v4/mini/schemas.js
 var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
@@ -36903,283 +37474,6 @@ var EMPTY_COMPLETION_RESULT = {
   }
 };
 
-// src/errors.ts
-var SAFE_IDENTIFIER = /^[a-z][a-z0-9_-]{0,63}$/;
-function createSafeMessage(provider, code) {
-  if (typeof provider !== "string" || typeof code !== "string" || !SAFE_IDENTIFIER.test(provider) || !SAFE_IDENTIFIER.test(code)) {
-    throw new Error("ProviderError requires safe provider and code identifiers");
-  }
-  return `Provider error [${provider}:${code}]`;
-}
-var ProviderError = class extends Error {
-  provider;
-  code;
-  retryable;
-  #cause;
-  constructor({ provider, code, retryable, cause }) {
-    super(createSafeMessage(provider, code));
-    this.name = "ProviderError";
-    this.provider = provider;
-    this.code = code;
-    this.retryable = retryable;
-    this.#cause = cause;
-  }
-};
-
-// src/quality.ts
-var DATA_QUALITY_VALUES = [
-  "verified",
-  "partial",
-  "stale",
-  "estimated",
-  "unavailable"
-];
-var DataQualitySchema = external_exports.enum(DATA_QUALITY_VALUES);
-
-// src/contracts.ts
-var SourceRefSchema = external_exports.object({
-  provider: external_exports.string(),
-  url: external_exports.string(),
-  retrievedAt: external_exports.string(),
-  asOf: external_exports.string().optional()
-});
-var MoneySchema = external_exports.object({
-  amount: external_exports.number(),
-  currency: external_exports.string()
-});
-var ObservationSchema = external_exports.object({
-  date: external_exports.string(),
-  value: external_exports.number().nullable(),
-  unit: external_exports.string()
-});
-var PositionSchema = external_exports.object({
-  symbol: external_exports.string(),
-  quantity: external_exports.number(),
-  currency: external_exports.string(),
-  costBasis: MoneySchema.optional()
-});
-var PortfolioSchema = external_exports.object({
-  baseCurrency: external_exports.string(),
-  taxResidence: external_exports.string().optional(),
-  positions: external_exports.array(PositionSchema)
-});
-function toolEnvelopeSchema(dataSchema) {
-  return external_exports.object({
-    data: dataSchema,
-    quality: DataQualitySchema,
-    sources: external_exports.array(SourceRefSchema).min(1),
-    retrievedAt: external_exports.string(),
-    warnings: external_exports.array(external_exports.string())
-  });
-}
-var ToolEnvelopeSchema = toolEnvelopeSchema(external_exports.unknown());
-
-// src/providers/http.ts
-var DEFAULT_TIMEOUT_MS2 = 1e4;
-var DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
-async function readBoundedResponseBody(response, { maxResponseBytes, responseTooLargeError, signal, timeoutError }) {
-  if (response.body === null) return "";
-  const reader = response.body.getReader();
-  const chunks = [];
-  let totalBytes = 0;
-  let rejectOnAbort;
-  const aborted2 = new Promise((_resolve, reject) => {
-    rejectOnAbort = reject;
-  });
-  const onAbort = () => {
-    rejectOnAbort?.(timeoutError());
-    void reader.cancel().catch(() => void 0);
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) {
-    signal.removeEventListener("abort", onAbort);
-    try {
-      await reader.cancel();
-    } catch {
-    } finally {
-      reader.releaseLock();
-    }
-    throw timeoutError();
-  }
-  try {
-    while (true) {
-      const { done, value } = await Promise.race([reader.read(), aborted2]);
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > maxResponseBytes) {
-        const error2 = responseTooLargeError();
-        try {
-          await reader.cancel();
-        } catch {
-        }
-        throw error2;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-function retryDelay(response, attempt) {
-  const retryAfter = Number(response.headers.get("retry-after"));
-  if (Number.isFinite(retryAfter) && retryAfter >= 0) {
-    return Math.min(retryAfter * 1e3, 2e3);
-  }
-  return Math.min(100 * 2 ** attempt, 2e3);
-}
-var HttpClient = class {
-  #clock;
-  #fetch;
-  #headers;
-  #maxResponseBytes;
-  #maxRetries;
-  #minIntervalMs;
-  #provider;
-  #sleep;
-  #timeoutMs;
-  #nextRequestAt = 0;
-  constructor({
-    clock = Date.now,
-    fetch: fetch2,
-    headers,
-    maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
-    maxRetries = 2,
-    minIntervalMs = 0,
-    provider,
-    sleep = (milliseconds) => new Promise((resolve3) => setTimeout(resolve3, milliseconds)),
-    timeoutMs = DEFAULT_TIMEOUT_MS2
-  }) {
-    this.#clock = clock;
-    this.#fetch = fetch2;
-    this.#headers = new Headers(headers);
-    this.#maxResponseBytes = maxResponseBytes;
-    this.#maxRetries = maxRetries;
-    this.#minIntervalMs = minIntervalMs;
-    this.#provider = provider;
-    this.#sleep = sleep;
-    this.#timeoutMs = timeoutMs;
-  }
-  async getJson(url) {
-    const text = await this.request(url);
-    try {
-      return JSON.parse(text);
-    } catch (cause) {
-      throw new ProviderError({ provider: this.#provider, code: "invalid_response", retryable: false, cause });
-    }
-  }
-  getText(url) {
-    return this.request(url);
-  }
-  async request(url) {
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (cause) {
-      throw new ProviderError({ provider: this.#provider, code: "invalid_url", retryable: false, cause });
-    }
-    if (parsed.protocol !== "https:") {
-      throw new ProviderError({ provider: this.#provider, code: "invalid_url", retryable: false });
-    }
-    for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
-      await this.waitForRateLimit();
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), this.#timeoutMs);
-      let response;
-      try {
-        response = await this.#fetch(parsed, { headers: this.#headers, signal: controller.signal });
-      } catch (cause) {
-        clearTimeout(timeout);
-        const timedOut = controller.signal.aborted;
-        throw new ProviderError({
-          provider: this.#provider,
-          code: timedOut ? "timeout" : "network_error",
-          retryable: timedOut,
-          cause
-        });
-      }
-      const retryableStatus = response.status === 429 || response.status >= 500;
-      if (retryableStatus && attempt < this.#maxRetries) {
-        clearTimeout(timeout);
-        await response.body?.cancel();
-        await this.#sleep(retryDelay(response, attempt));
-        continue;
-      }
-      if (!response.ok) {
-        clearTimeout(timeout);
-        await response.body?.cancel();
-        throw new ProviderError({
-          provider: this.#provider,
-          code: retryableStatus ? "upstream_unavailable" : "upstream_rejected",
-          retryable: retryableStatus
-        });
-      }
-      const declaredLength = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declaredLength) && declaredLength > this.#maxResponseBytes) {
-        clearTimeout(timeout);
-        await response.body?.cancel();
-        throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
-      }
-      try {
-        return await readBoundedResponseBody(response, {
-          maxResponseBytes: this.#maxResponseBytes,
-          responseTooLargeError: () => new ProviderError({
-            provider: this.#provider,
-            code: "response_too_large",
-            retryable: false
-          }),
-          signal: controller.signal,
-          timeoutError: () => new ProviderError({ provider: this.#provider, code: "timeout", retryable: true })
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-    throw new ProviderError({ provider: this.#provider, code: "upstream_unavailable", retryable: true });
-  }
-  async waitForRateLimit() {
-    const now = this.#clock();
-    const scheduledAt = Math.max(now, this.#nextRequestAt);
-    this.#nextRequestAt = scheduledAt + this.#minIntervalMs;
-    if (scheduledAt > now) {
-      await this.#sleep(scheduledAt - now);
-    }
-  }
-};
-async function withCache(cache, key, ttlMs, load) {
-  const cached2 = await cache.get(key);
-  if (cached2 !== void 0) {
-    return cached2;
-  }
-  const value = await load();
-  await cache.set(key, value, ttlMs);
-  return value;
-}
-function seriesQuality(observations) {
-  const partial2 = observations.some(({ value }) => value === null);
-  return {
-    quality: partial2 ? "partial" : "verified",
-    warnings: partial2 ? ["Series contains missing observations"] : []
-  };
-}
-function isoNow() {
-  return (/* @__PURE__ */ new Date()).toISOString();
-}
-function parseProviderPayload(schema, value, provider) {
-  const result = schema.safeParse(value);
-  if (!result.success) {
-    throw new ProviderError({ provider, code: "invalid_response", retryable: false, cause: result.error });
-  }
-  return result.data;
-}
-
 // src/providers/sec.ts
 var BASE_URL = "https://data.sec.gov";
 var CACHE_TTL_MS = 5 * 6e4;
@@ -37290,6 +37584,16 @@ function toolError(code, message, setupCommand) {
   return { content: [{ type: "text", text: JSON.stringify(error2) }], isError: true };
 }
 function safeToolError(error2) {
+  if (error2 instanceof Error) {
+    const sheetGateCodes = {
+      "Google Sheets write approval is required": "SHEETS_WRITE_APPROVAL_REQUIRED",
+      "Google Sheets writes are disabled": "SHEETS_WRITES_DISABLED",
+      "Google Sheets writes require OAuth": "SHEETS_OAUTH_REQUIRED",
+      "Current interaction confirmation is required": "CURRENT_INTERACTION_REQUIRED"
+    };
+    const code = sheetGateCodes[error2.message];
+    if (code) return toolError(code, error2.message);
+  }
   if (error2 !== null && typeof error2 === "object" && "code" in error2 && typeof error2.code === "string") {
     return toolError(error2.code.toUpperCase(), "Financial data provider request failed");
   }
@@ -37539,28 +37843,55 @@ var ConvexitySchema = external_exports.object({ operation: external_exports.lite
 var CashflowsSchema = external_exports.object({ operation: external_exports.literal("cashflows"), faceValue: external_exports.number().finite().positive(), couponRate: external_exports.number().finite().nonnegative(), yearsToMaturity: external_exports.number().finite().positive(), frequency: external_exports.number().int().positive(), dayCount: external_exports.enum(["ACT/360", "ACT/365", "30/360"]), currency: external_exports.string().length(3) }).strict();
 var UsSourceSchema = external_exports.object({ operation: external_exports.literal("source"), source: external_exports.literal("us-treasury"), limit: external_exports.number().int().min(1).max(1e3).optional() }).strict();
 var BrazilSourceSchema = external_exports.object({ operation: external_exports.literal("source"), source: external_exports.literal("brazil-treasury") }).strict();
-var BondAnalysisInputSchema = external_exports.union([PriceSchema, YieldSchema, DurationSchema, ConvexitySchema, CashflowsSchema, UsSourceSchema, BrazilSourceSchema]);
+var BondVariantSchema = external_exports.union([PriceSchema, YieldSchema, DurationSchema, ConvexitySchema, CashflowsSchema, UsSourceSchema, BrazilSourceSchema]);
+var BondAnalysisInputSchema = external_exports.object({
+  operation: external_exports.enum(["source", "cashflows", "price", "yield", "duration", "convexity"]),
+  source: external_exports.enum(["us-treasury", "brazil-treasury"]).optional(),
+  limit: external_exports.number().int().min(1).max(1e3).optional(),
+  cashflows: external_exports.array(external_exports.number().finite().nonnegative()).min(1).optional(),
+  times: external_exports.array(external_exports.number().finite().positive()).min(1).optional(),
+  annualYield: external_exports.number().finite().optional(),
+  price: external_exports.number().finite().positive().optional(),
+  faceValue: external_exports.number().finite().positive().optional(),
+  couponRate: external_exports.number().finite().nonnegative().optional(),
+  yearsToMaturity: external_exports.number().finite().positive().optional(),
+  frequency: external_exports.number().int().positive().optional(),
+  dayCount: external_exports.enum(["ACT/360", "ACT/365", "30/360"]).optional(),
+  compounding: external_exports.enum(["continuous", "periodic", "simple"]).optional(),
+  currency: external_exports.string().length(3).optional()
+}).strict();
+var BondAnalysisVariantSchema = BondAnalysisInputSchema.superRefine((input, context) => {
+  const parsed = BondVariantSchema.safeParse(input);
+  if (!parsed.success) {
+    for (const issue2 of parsed.error.issues) {
+      context.addIssue({ code: external_exports.ZodIssueCode.custom, message: issue2.message, path: issue2.path });
+    }
+  }
+});
 function registerFixedIncomeTools(server, dependencies) {
   server.registerTool("finance_bond_analysis", { description: "Retrieves official sovereign bond data or performs deterministic bond calculations.", inputSchema: BondAnalysisInputSchema, annotations: { readOnlyHint: true } }, async (input) => {
-    if (input.operation === "source") {
+    const validated = BondAnalysisVariantSchema.safeParse(input);
+    if (!validated.success) return toolError("INVALID_INPUT", "Bond parameters do not match the selected operation");
+    const bond = BondVariantSchema.parse(input);
+    if (bond.operation === "source") {
       try {
-        const envelope = input.source === "us-treasury" ? await new UsTreasuryProvider(dependencies.fetch, dependencies.cache).getBonds(input.limit) : await new BrazilTreasuryProvider(dependencies.fetch, dependencies.cache).getBonds();
-        return materialResult(envelope, { units: "price and annual percentage rates", currency: input.source === "us-treasury" ? "USD" : "BRL", limitations: ["Quoted rates and prices are source snapshots"] });
+        const envelope = bond.source === "us-treasury" ? await new UsTreasuryProvider(dependencies.fetch, dependencies.cache).getBonds(bond.limit) : await new BrazilTreasuryProvider(dependencies.fetch, dependencies.cache).getBonds();
+        return materialResult(envelope, { units: "price and annual percentage rates", currency: bond.source === "us-treasury" ? "USD" : "BRL", limitations: ["Quoted rates and prices are source snapshots"] });
       } catch (error2) {
         return safeToolError(error2);
       }
     }
-    const params = { operation: input.operation, frequency: input.frequency, day_count: input.dayCount };
-    if (input.operation === "cashflows") Object.assign(params, { face_value: input.faceValue, coupon_rate: input.couponRate, years_to_maturity: input.yearsToMaturity });
+    const params = { operation: bond.operation, frequency: bond.frequency, day_count: bond.dayCount };
+    if (bond.operation === "cashflows") Object.assign(params, { face_value: bond.faceValue, coupon_rate: bond.couponRate, years_to_maturity: bond.yearsToMaturity });
     else {
-      Object.assign(params, { cashflows: input.cashflows, times: input.times, compounding: input.compounding });
-      if (input.operation === "yield") params.price = input.price;
-      else params.annual_yield = input.annualYield;
+      Object.assign(params, { cashflows: bond.cashflows, times: bond.times, compounding: bond.compounding });
+      if (bond.operation === "yield") params.price = bond.price;
+      else params.annual_yield = bond.annualYield;
     }
     const response = await dependencies.pythonCall("bond_analysis", params);
     if (!response.ok) return pythonError(response, PYTHON_SETUP_COMMAND);
-    const units = input.operation === "price" ? "currency amount" : input.operation === "yield" ? "annual decimal yield" : input.operation === "cashflows" ? "currency cashflows and year fractions" : input.operation === "duration" ? "years" : "years squared";
-    return localMaterialResult({ data: response.result, provider: "open-finance-analytics", url: "local://open-finance-analytics/fixed-income", quality: "estimated", metadata: { units, currency: input.currency, limitations: ["Calculation excludes taxes, fees, credit risk, and accrued-interest adjustments"] } });
+    const units = bond.operation === "price" ? "currency amount" : bond.operation === "yield" ? "annual decimal yield" : bond.operation === "cashflows" ? "currency cashflows and year fractions" : bond.operation === "duration" ? "years" : "years squared";
+    return localMaterialResult({ data: response.result, provider: "open-finance-analytics", url: "local://open-finance-analytics/fixed-income", quality: "estimated", metadata: { units, currency: bond.currency, limitations: ["Calculation excludes taxes, fees, credit risk, and accrued-interest adjustments"] } });
   });
 }
 
@@ -37705,27 +38036,58 @@ var WorldBankProvider = class {
 };
 
 // src/tools/macro.ts
-var FredInputSchema = external_exports.object({ source: external_exports.literal("fred"), seriesId: external_exports.string().regex(/^[A-Za-z0-9._-]{1,120}$/) }).strict();
-var WorldBankInputSchema = external_exports.object({ source: external_exports.literal("world-bank"), indicator: external_exports.string().regex(/^[A-Za-z0-9._-]{1,80}$/), country: external_exports.string().regex(/^[A-Za-z0-9._-]{1,20}$/).optional() }).strict();
-var BcbInputSchema = external_exports.object({ source: external_exports.literal("brazil-bcb"), seriesId: external_exports.number().int().positive(), unit: external_exports.string().min(1).max(80).optional() }).strict();
-var MacroSeriesInputSchema = external_exports.discriminatedUnion("source", [FredInputSchema, WorldBankInputSchema, BcbInputSchema]);
+var MacroSeriesInputSchema = external_exports.object({
+  source: external_exports.enum(["fred", "world-bank", "brazil-bcb"]),
+  seriesId: external_exports.union([external_exports.string().regex(/^[A-Za-z0-9._-]{1,120}$/), external_exports.number().int().positive()]).optional(),
+  indicator: external_exports.string().regex(/^[A-Za-z0-9._-]{1,80}$/).optional(),
+  country: external_exports.string().regex(/^[A-Za-z0-9._-]{1,20}$/).optional(),
+  unit: external_exports.string().min(1).max(80).optional()
+}).strict();
+var MacroSeriesVariantSchema = MacroSeriesInputSchema.superRefine((input, context) => {
+  const requireField = (valid, field) => {
+    if (!valid) context.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is required for ${input.source}`, path: [field] });
+  };
+  const rejectField = (field) => {
+    if (input[field] !== void 0) context.addIssue({ code: external_exports.ZodIssueCode.custom, message: `${field} is not valid for ${input.source}`, path: [field] });
+  };
+  if (input.source === "fred") {
+    requireField(typeof input.seriesId === "string", "seriesId");
+    rejectField("indicator");
+    rejectField("country");
+    rejectField("unit");
+  } else if (input.source === "world-bank") {
+    requireField(typeof input.indicator === "string", "indicator");
+    rejectField("seriesId");
+    rejectField("unit");
+  } else {
+    requireField(typeof input.seriesId === "number", "seriesId");
+    rejectField("indicator");
+    rejectField("country");
+  }
+});
 function registerMacroTools(server, dependencies) {
   server.registerTool("finance_macro_series", {
     description: "Returns a macroeconomic series from an explicitly selected official source.",
     inputSchema: MacroSeriesInputSchema,
     annotations: { readOnlyHint: true }
-  }, async (input) => {
+  }, async (rawInput) => {
+    const validated = MacroSeriesVariantSchema.safeParse(rawInput);
+    if (!validated.success) return toolError("INVALID_INPUT", "Macro series parameters do not match the selected source");
+    const input = validated.data;
     try {
       let envelope;
       if (input.source === "fred") {
         if (!dependencies.config.fredApiKey) throw new Error("FRED is not configured");
+        if (typeof input.seriesId !== "string") throw new Error("FRED series is invalid");
         envelope = await new FredProvider(dependencies.fetch, dependencies.cache, dependencies.config.fredApiKey).getSeries(input.seriesId);
       } else if (input.source === "world-bank") {
+        if (input.indicator === void 0) throw new Error("World Bank indicator is invalid");
         envelope = await new WorldBankProvider(dependencies.fetch, dependencies.cache).getSeries(input.indicator, input.country);
       } else {
+        if (typeof input.seriesId !== "number") throw new Error("BCB series is invalid");
         envelope = await new BrazilBcbProvider(dependencies.fetch, dependencies.cache).getSeries(input.seriesId, input.unit);
       }
-      const units = input.source === "fred" ? envelope.data.observations[0]?.unit ?? "provider reported" : input.source === "world-bank" ? input.indicator : input.unit ?? "value";
+      const units = input.source === "fred" ? envelope.data.observations[0]?.unit ?? "provider reported" : input.source === "world-bank" ? input.indicator ?? "provider reported" : input.unit ?? "value";
       return materialResult(envelope, { units, currency: null, limitations: ["Frequency, revisions, and methodology are source-specific"] });
     } catch (error2) {
       if (!dependencies.fallback) return safeToolError(error2);
@@ -37760,123 +38122,6 @@ function registerMacroTools(server, dependencies) {
 // src/tools/portfolio.ts
 import { readFile as readFile2, realpath, stat } from "fs/promises";
 import { isAbsolute, relative, resolve as resolve2, sep } from "path";
-
-// src/portfolio/csv.ts
-var ALIASES = {
-  symbol: ["symbol", "ticker", "asset", "ativo", "titolo"],
-  quantity: ["quantity", "qty", "shares", "quantidade", "quantita"],
-  currency: ["currency", "ccy", "moeda", "valuta"],
-  costBasisAmount: ["cost basis", "costbasis", "cost basis amount", "average price", "avg price", "preco medio", "prezzo medio"],
-  costBasisCurrency: ["cost basis currency", "costbasiscurrency", "cost currency", "moeda do custo", "valuta di carico"]
-};
-function normalize(value) {
-  return String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-}
-function parsePortfolioNumber(value, label) {
-  if (typeof value === "number") {
-    if (Number.isFinite(value)) return value;
-    throw new Error(`${label} must be finite`);
-  }
-  const raw = String(value ?? "").trim().replace(/\s+/g, "");
-  if (!/^[+-]?\d+(?:[.,]\d+)*$/.test(raw)) throw new Error(`${label} is not a valid number`);
-  const commas = (raw.match(/,/g) ?? []).length;
-  const dots = (raw.match(/\./g) ?? []).length;
-  if (commas && dots) {
-    if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d+$/.test(raw)) return Number(raw.replace(/,/g, ""));
-    if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d+$/.test(raw)) return Number(raw.replace(/\./g, "").replace(",", "."));
-    throw new Error(`${label} has an ambiguous number format`);
-  }
-  const separator = commas ? "," : dots ? "." : void 0;
-  if (separator) {
-    if ((separator === "," ? commas : dots) !== 1 || raw.length - raw.lastIndexOf(separator) - 1 === 3) {
-      throw new Error(`${label} has an ambiguous number format`);
-    }
-  }
-  const result = Number(raw.replace(",", "."));
-  if (!Number.isFinite(result)) throw new Error(`${label} must be finite`);
-  return result;
-}
-function parsePortfolioRows(rows, options) {
-  if (!rows[0]) throw new Error("Portfolio import requires a header row");
-  const columns = /* @__PURE__ */ new Map();
-  rows[0].forEach((header, index) => {
-    const field = Object.keys(ALIASES).find((candidate) => ALIASES[candidate].includes(normalize(header)));
-    if (!field) return;
-    if (columns.has(field)) throw new Error(`Multiple columns map to ${field}`);
-    columns.set(field, index);
-  });
-  for (const field of ["symbol", "quantity", "currency"]) {
-    if (!columns.has(field)) throw new Error(`Portfolio import requires a ${field} column`);
-  }
-  const positions = [];
-  rows.slice(1).forEach((row, offset) => {
-    if (row.every((cell) => cell === null || String(cell).trim() === "")) return;
-    const read2 = (field) => row[columns.get(field) ?? -1] ?? null;
-    const symbol = String(read2("symbol")).trim();
-    const currency = String(read2("currency")).trim().toUpperCase();
-    if (!symbol || !currency) throw new Error(`Portfolio row ${offset + 2} has empty required text`);
-    const position = {
-      symbol,
-      quantity: parsePortfolioNumber(read2("quantity"), `Portfolio row ${offset + 2} quantity`),
-      currency
-    };
-    const cost = read2("costBasisAmount");
-    if (cost !== null && String(cost).trim() !== "") {
-      position.costBasis = {
-        amount: parsePortfolioNumber(cost, `Portfolio row ${offset + 2} cost basis`),
-        currency: String(read2("costBasisCurrency") || currency).trim().toUpperCase()
-      };
-    }
-    positions.push(PositionSchema.parse(position));
-  });
-  return PortfolioSchema.parse({ ...options, positions });
-}
-function parseCsv(text) {
-  const first = text.split(/\r?\n/, 1)[0] ?? "";
-  const delimiter = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ";" : ",";
-  const rows = [];
-  let row = [], cell = "";
-  let state = "unquoted";
-  for (let index = 0; index <= text.length; index += 1) {
-    const char = text[index];
-    if (state === "quoted") {
-      if (char === void 0) throw new Error("CSV contains an unterminated quote");
-      if (char === '"') state = "after-quote";
-      else cell += char;
-      continue;
-    }
-    if (state === "after-quote" && char === '"') {
-      cell += '"';
-      state = "quoted";
-      continue;
-    }
-    if (char === '"') {
-      if (state !== "unquoted" || cell !== "") throw new Error("CSV contains malformed quote placement");
-      state = "quoted";
-      continue;
-    }
-    const boundary = char === delimiter || char === "\n" || char === "\r" || char === void 0;
-    if (state === "after-quote" && !boundary) throw new Error("CSV contains text after a closing quote");
-    if (!boundary) {
-      cell += char;
-      continue;
-    }
-    row.push(cell);
-    cell = "";
-    state = "unquoted";
-    if (char === delimiter) continue;
-    if (char === "\r" && text[index + 1] === "\n") index += 1;
-    rows.push(row);
-    row = [];
-  }
-  return rows;
-}
-function parseCsvPortfolio(input, options) {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
-  if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("CSV portfolio exceeds the 10 MiB limit");
-  const text = typeof input === "string" ? input : new TextDecoder("utf-8", { fatal: true }).decode(input);
-  return parsePortfolioRows(parseCsv(text.replace(/^\uFEFF/, "")), options);
-}
 
 // node_modules/pdfjs-dist/legacy/build/pdf.mjs
 var __webpack_modules__ = {
@@ -63896,7 +64141,7 @@ function registerFinanceTools(server, dependencies) {
 function configuredProviders(config2) {
   return {
     fred: Boolean(config2.fredApiKey),
-    google: Boolean(config2.googleApplicationCredentials),
+    google: Boolean(config2.googleApplicationCredentials || config2.googleSheetsOAuthAccessToken),
     premium: Boolean(config2.premiumProviderApiKey),
     sec: Boolean(config2.secUserAgent)
   };
@@ -63907,6 +64152,7 @@ function createFinanceServer(dependencies) {
     "finance_health",
     {
       description: "Reports local runtime and provider configuration without exposing credentials.",
+      inputSchema: external_exports.object({}).strict(),
       annotations: { readOnlyHint: true }
     },
     async () => {
@@ -63927,23 +64173,10 @@ function createFinanceServer(dependencies) {
 }
 
 // src/index.ts
-function pythonIsAvailable() {
-  return ["python3", "python"].some(
-    (command) => spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0
-  );
-}
 async function main() {
   const config2 = loadConfig();
   const cachePath = defaultCacheDirectory();
-  const pythonCall = async (method, params) => {
-    const client = new PythonAnalyticsClient();
-    try {
-      return await client.call(method, params);
-    } finally {
-      await client.close();
-    }
-  };
-  const server = createFinanceServer({ cachePath, config: config2, pythonAvailable: pythonIsAvailable, pythonCall });
+  const server = createFinanceServer({ cachePath, config: config2, ...createRuntimeDependencies(config2) });
   await server.connect(new StdioServerTransport());
 }
 void main().catch((error2) => {

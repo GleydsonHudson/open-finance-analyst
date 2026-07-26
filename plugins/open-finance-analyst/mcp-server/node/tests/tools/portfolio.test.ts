@@ -72,4 +72,18 @@ describe("portfolio tools", () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect(JSON.stringify(result)).not.toContain("private-token");
   });
+
+  it.each([
+    { spreadsheetId: "sheet-id", range: "A1", portfolio: { baseCurrency: "EUR", positions: [], unexpected: true }, writeApproved: true, interactionToken: "current" },
+    { spreadsheetId: "sheet-id", range: "A1", portfolio: { baseCurrency: "EUR", positions: [{ symbol: "ABC", quantity: 1, currency: "USD", unexpected: true }] }, writeApproved: true, interactionToken: "current" },
+    { spreadsheetId: "sheet-id", range: "A1", portfolio: { baseCurrency: "EUR", positions: [{ symbol: "ABC", quantity: 1, currency: "USD", costBasis: { amount: 10, currency: "USD", unexpected: true } }] }, writeApproved: true, interactionToken: "current" },
+  ])("rejects unknown nested sheet-write portfolio fields", async (arguments_) => {
+    const connection = await connectTools();
+    connections.push(connection);
+
+    const result = await connection.client.callTool({ name: "finance_write_sheet", arguments: arguments_ });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toMatch(/unrecognized|invalid arguments/i);
+  });
 });

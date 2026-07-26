@@ -61,6 +61,14 @@ describe("shared finance contracts", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it.each([
+    { baseCurrency: "EUR", positions: [], unexpected: true },
+    { baseCurrency: "EUR", positions: [{ symbol: "ACME", quantity: 2, currency: "USD", unexpected: true }] },
+    { baseCurrency: "EUR", positions: [{ symbol: "ACME", quantity: 2, currency: "USD", costBasis: { amount: 50, currency: "USD", unexpected: true } }] },
+  ])("rejects unknown fields at every nested portfolio boundary", (portfolio) => {
+    expect(PortfolioSchema.safeParse(portfolio).success).toBe(false);
+  });
+
   it("creates a deterministic safe timeout error without secrets", () => {
     const error = new ProviderError({
       provider: "example",

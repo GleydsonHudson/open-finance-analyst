@@ -48,4 +48,31 @@ describe("public finance tool registry", () => {
 
     expect(tools.tools.map(({ name }) => name).sort()).toEqual(PUBLIC_TOOL_NAMES);
   });
+
+  it("publishes strict object schemas with visible macro and bond discriminators", async () => {
+    const connection = await connect();
+    connections.push(connection);
+    const tools = await connection.client.listTools();
+    const macro = tools.tools.find(({ name }) => name === "finance_macro_series")?.inputSchema as Record<string, unknown>;
+    const bond = tools.tools.find(({ name }) => name === "finance_bond_analysis")?.inputSchema as Record<string, unknown>;
+
+    expect(macro).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      required: ["source"],
+      properties: {
+        source: { enum: ["fred", "world-bank", "brazil-bcb"] },
+        seriesId: {}, indicator: {}, country: {}, unit: {},
+      },
+    });
+    expect(bond).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      required: ["operation"],
+      properties: {
+        operation: { enum: ["source", "cashflows", "price", "yield", "duration", "convexity"] },
+        source: {}, cashflows: {}, times: {}, annualYield: {}, price: {},
+      },
+    });
+  });
 });

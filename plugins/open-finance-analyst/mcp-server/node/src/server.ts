@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 
 import type { AppConfig } from "./config.js";
 import { registerFinanceTools, type FinanceToolDependencies } from "./tools/registry.js";
@@ -24,7 +25,7 @@ type FinanceHealth = {
 function configuredProviders(config: Readonly<AppConfig>): FinanceHealth["providers"] {
   return {
     fred: Boolean(config.fredApiKey),
-    google: Boolean(config.googleApplicationCredentials),
+    google: Boolean(config.googleApplicationCredentials || config.googleSheetsOAuthAccessToken),
     premium: Boolean(config.premiumProviderApiKey),
     sec: Boolean(config.secUserAgent),
   };
@@ -37,6 +38,7 @@ export function createFinanceServer(dependencies: FinanceServerDependencies): Mc
     "finance_health",
     {
       description: "Reports local runtime and provider configuration without exposing credentials.",
+      inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: true },
     },
     async () => {

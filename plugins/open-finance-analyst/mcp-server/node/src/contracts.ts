@@ -55,7 +55,7 @@ export const SourceRefSchema: z.ZodType<SourceRef> = z.object({
 export const MoneySchema: z.ZodType<Money> = z.object({
   amount: z.number(),
   currency: z.string(),
-});
+}).strict();
 
 export const ObservationSchema: z.ZodType<Observation> = z.object({
   date: z.string(),
@@ -68,13 +68,13 @@ export const PositionSchema: z.ZodType<Position> = z.object({
   quantity: z.number(),
   currency: z.string(),
   costBasis: MoneySchema.optional(),
-});
+}).strict();
 
 export const PortfolioSchema: z.ZodType<Portfolio> = z.object({
   baseCurrency: z.string(),
   taxResidence: z.string().optional(),
   positions: z.array(PositionSchema),
-});
+}).strict();
 
 export function toolEnvelopeSchema<TData extends z.ZodTypeAny>(dataSchema: TData) {
   return z.object({

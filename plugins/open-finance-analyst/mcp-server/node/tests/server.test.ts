@@ -71,4 +71,16 @@ describe("finance MCP server", () => {
     });
     expect(JSON.stringify(result)).not.toContain(secret);
   });
+
+  it("rejects unknown finance_health arguments", async () => {
+    const connection = await createTestClient(createFinanceServer({
+      cachePath: "/tmp/open-finance-cache",
+      config: { googleSheetsWriteEnabled: false },
+    }));
+    connections.push(connection);
+
+    const result = await connection.client.callTool({ name: "finance_health", arguments: { unexpected: true } });
+
+    expect(result.isError).toBe(true);
+  });
 });
