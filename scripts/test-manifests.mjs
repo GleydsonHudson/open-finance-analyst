@@ -10,6 +10,7 @@ const marketplace = readJson(".agents/plugins/marketplace.json");
 const plugin = readJson("plugins/open-finance-analyst/.codex-plugin/plugin.json");
 const packageJson = readJson("package.json");
 const readme = readFileSync(join(root, "README.md"), "utf8");
+const gitignore = readFileSync(join(root, ".gitignore"), "utf8");
 
 assert.equal(marketplace.name, "open-finance-analyst");
 assert.equal(marketplace.plugins[0].name, "open-finance-analyst");
@@ -32,4 +33,6 @@ assert.equal(
 );
 assert.equal(packageJson.scripts["verify:install"], "node scripts/verify-install.mjs");
 assert.match(readme, /macOS, Windows, and Linux/);
+assert.match(gitignore, /(?:^|\n)build\/(?:\n|$)/);
+assert.match(gitignore, /(?:^|\n)\*\.egg-info\/(?:\n|$)/);
 assert.equal(existsSync(join(root, "docs/superpowers")), false);
