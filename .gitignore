@@ -14,8 +14,8 @@ dist/
 !plugins/open-finance-analyst/mcp-server/node/dist/
 !plugins/open-finance-analyst/mcp-server/node/dist/index.js
 coverage/
-build/
-*.egg-info/
+/plugins/open-finance-analyst/mcp-server/python/build/
+/plugins/open-finance-analyst/mcp-server/python/src/*.egg-info/
 __pycache__/
 .pytest_cache/
 *.pyc
