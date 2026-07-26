@@ -9,6 +9,7 @@ const readJson = (relativePath) =>
   JSON.parse(readFileSync(join(root, relativePath), "utf8"));
 const marketplace = readJson(".agents/plugins/marketplace.json");
 const plugin = readJson("plugins/open-finance-analyst/.codex-plugin/plugin.json");
+const mcp = readJson("plugins/open-finance-analyst/.mcp.json");
 const packageJson = readJson("package.json");
 const readme = readFileSync(join(root, "README.md"), "utf8");
 const ciWorkflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
@@ -20,6 +21,8 @@ assert.equal(marketplace.plugins[0].name, "open-finance-analyst");
 assert.equal(plugin.name, "open-finance-analyst");
 assert.equal(plugin.license, "Apache-2.0");
 assert.equal(plugin.skills, "./skills/");
+assert.deepEqual(mcp.mcpServers["open-finance-analyst"].args, ["./mcp-server/node/dist/index.js"]);
+assert.equal(mcp.mcpServers["open-finance-analyst"].cwd, ".");
 assert.equal(packageJson.engines.node, ">=18");
 assert.equal(
   packageJson.scripts.test,

@@ -162,13 +162,27 @@ function validateManifests(root, tracked, findings) {
         findings.push({ path: mcpManifestRelative, rule: "missing MCP command arguments" });
         continue;
       }
+      const serverCwd = validateTarget({
+        root,
+        base: pluginRoot,
+        target: server.cwd,
+        sourcePath: mcpManifestRelative,
+        label: "MCP working directory",
+        findings,
+        tracked,
+        directory: true,
+      });
+      if (!serverCwd) continue;
       for (const argument of server.args) {
-        if (typeof argument !== "string" || !argument.includes("${pluginDir}")) continue;
-        const target = argument.replaceAll("${pluginDir}", pluginRoot);
+        if (typeof argument !== "string" || argument.length === 0) continue;
+        if (argument.includes("${") || isAbsolute(argument)) {
+          findings.push({ path: mcpManifestRelative, rule: "MCP command target must be a resolved relative path" });
+          continue;
+        }
         const manifestTarget = validateTarget({
           root,
-          base: pluginRoot,
-          target,
+          base: serverCwd,
+          target: argument,
           sourcePath: mcpManifestRelative,
           label: "MCP command",
           findings,

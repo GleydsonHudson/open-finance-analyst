@@ -39,7 +39,7 @@ async function makeValidPublicTree() {
     mcpServers: "./.mcp.json",
   }));
   await write(root, "plugins/sample/.mcp.json", JSON.stringify({
-    mcpServers: { sample: { command: "node", args: ["${pluginDir}/mcp-server/node/dist/index.js"] } },
+    mcpServers: { sample: { command: "node", args: ["./mcp-server/node/dist/index.js"], cwd: "." } },
   }));
   await write(root, "plugins/sample/skills/example/SKILL.md", "---\nname: example\n---\nSafe fixture.\n");
   await write(root, "plugins/sample/mcp-server/node/dist/index.js", "process.exitCode = 0;\n");

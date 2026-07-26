@@ -2,7 +2,8 @@
   "mcpServers": {
     "open-finance-analyst": {
       "command": "node",
-      "args": ["${pluginDir}/mcp-server/node/dist/index.js"]
+      "args": ["./mcp-server/node/dist/index.js"],
+      "cwd": "."
     }
   }
 }

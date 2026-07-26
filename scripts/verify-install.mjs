@@ -236,17 +236,17 @@ async function main() {
   const mcpManifest = await readJson(mcpManifestPath, "MCP manifest");
   const server = mcpManifest.mcpServers?.["open-finance-analyst"];
   assert.ok(server && server.command === "node" && Array.isArray(server.args), "Bundled MCP configuration is invalid");
-  const serverArgs = server.args.map((argument) => {
-    assert.equal(typeof argument, "string", "Bundled MCP argument must be a string");
-    return argument.replaceAll("${pluginDir}", pluginDirectory);
-  });
-  assert.equal(serverArgs.length, 1, "Bundled MCP must have one entrypoint argument");
-  await requireFile(serverArgs[0], "Bundled MCP entrypoint");
+  const serverCwd = relativeTarget(root, pluginDirectory, server.cwd, "Bundled MCP cwd");
+  assert.equal(server.args.length, 1, "Bundled MCP must have one entrypoint argument");
+  assert.equal(typeof server.args[0], "string", "Bundled MCP argument must be a string");
+  assert.equal(server.args[0].includes("${"), false, "Bundled MCP argument must not contain unresolved placeholders");
+  const serverEntrypoint = relativeTarget(root, serverCwd, server.args[0], "Bundled MCP entrypoint");
+  await requireFile(serverEntrypoint, "Bundled MCP entrypoint");
   const skillCount = await verifySkills(skillRoot);
 
   const temporaryHome = await mkdtemp(join(tmpdir(), "open-finance-verify-"));
   try {
-    await verifyServer(process.execPath, serverArgs, root, commandEnvironment(temporaryHome));
+    await verifyServer(process.execPath, server.args, serverCwd, commandEnvironment(temporaryHome));
   } finally {
     await rm(temporaryHome, { force: true, recursive: true });
   }
