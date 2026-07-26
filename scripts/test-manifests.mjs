@@ -11,6 +11,7 @@ const marketplace = readJson(".agents/plugins/marketplace.json");
 const plugin = readJson("plugins/open-finance-analyst/.codex-plugin/plugin.json");
 const packageJson = readJson("package.json");
 const readme = readFileSync(join(root, "README.md"), "utf8");
+const ciWorkflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
 const isIgnored = (path) =>
   spawnSync("git", ["check-ignore", "--quiet", "--no-index", path], { cwd: root }).status === 0;
 
@@ -35,6 +36,10 @@ assert.equal(
 );
 assert.equal(packageJson.scripts["verify:install"], "node scripts/verify-install.mjs");
 assert.match(readme, /macOS, Windows, and Linux/);
+assert.doesNotMatch(ciWorkflow, /actions\/(?:checkout|setup-node|setup-python)@v[1-6]\b/);
+assert.match(ciWorkflow, /actions\/checkout@v7/);
+assert.match(ciWorkflow, /actions\/setup-node@v7/);
+assert.match(ciWorkflow, /actions\/setup-python@v7/);
 assert.equal(isIgnored("plugins/open-finance-analyst/mcp-server/python/build/wheel/temp.txt"), true);
 assert.equal(isIgnored("plugins/open-finance-analyst/mcp-server/python/src/open_finance_analytics.egg-info/PKG-INFO"), true);
 assert.equal(isIgnored("plugins/other/source/build/security.ts"), false);
