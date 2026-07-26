@@ -1,8 +1,50 @@
-- request: "Compare Apple valuation with its latest filings"
-  expected_skill: "analyze-company"
-- request: "Stress my EUR portfolio if USD falls 10 percent"
-  expected_skill: "analyze-financial-risk"
-- request: "Compare Tesouro IPCA with a ten-year Treasury"
-  expected_skill: "analyze-public-bonds"
-- request: "Configure the optional Python analytics environment"
-  expected_skill: "setup-finance-data"
+[
+  {
+    "request": "Compare Apple valuation with its latest filings",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["analyze-company"],
+    "expected_questions": []
+  },
+  {
+    "request": "Stress my EUR portfolio if USD falls 10 percent",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-financial-risk"],
+    "expected_questions": []
+  },
+  {
+    "request": "Rank bank stocks by valuation",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["screen-financial-assets"],
+    "expected_questions": []
+  },
+  {
+    "request": "Compare Tesouro IPCA with a ten-year Treasury",
+    "provided_fields": ["asset", "objective"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": ["as-of date", "base currency"]
+  },
+  {
+    "request": "Configure the optional Python analytics environment",
+    "provided_fields": ["objective"],
+    "expected_skills": ["setup-finance-data"],
+    "expected_questions": []
+  },
+  {
+    "request": "Calculate the after-tax yield on a ten-year Treasury",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["analyze-public-bonds"],
+    "expected_questions": ["tax residence"]
+  },
+  {
+    "request": "Analyze this portfolio's exposure",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["analyze-portfolio"],
+    "expected_questions": ["base currency"]
+  },
+  {
+    "request": "Import my portfolio, normalize holdings, and stress the result",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-portfolio", "analyze-financial-risk"],
+    "expected_questions": []
+  }
+]

@@ -1,26 +1,125 @@
 # Routing matrix
 
-Select the narrowest row that covers the requested deliverable. Use the exact skill name shown.
+Match the request against these rules, preserve rule order, apply `supersedes`, and select every remaining match only when its output is necessary.
 
-| Specialist skill | Route when the primary deliverable is | Relevant tools |
-| --- | --- | --- |
-| analyze-company | Company fundamentals, filings, earnings, or valuation | `finance_company_facts`, `finance_filings`, `finance_market_history`, `finance_source_status` |
-| analyze-portfolio | Portfolio ingestion, composition, exposure, performance, or rebalancing inputs | `finance_import_portfolio`, `finance_read_sheet`, `finance_portfolio_analysis`, `finance_market_history`, `finance_write_sheet` |
-| analyze-financial-risk | Risk metrics, benchmark-relative risk, drawdowns, correlations, or stress scenarios | `finance_risk_metrics`, `finance_market_history`, `finance_portfolio_analysis` |
-| analyze-public-bonds | Sovereign bond cash flows, price, yield, duration, convexity, or cross-market comparison | `finance_bond_analysis`, `finance_macro_series`, `finance_market_history` |
-| analyze-real-estate-funds | Brazilian FII or U.S. REIT fundamentals and comparison | `finance_company_facts`, `finance_filings`, `finance_market_history` |
-| analyze-macroeconomics | Macro indicators, policy, cycles, country comparisons, or time-series interpretation | `finance_macro_series`, `finance_source_status` |
-| screen-financial-assets | A defined universe filtered or ranked by explicit criteria | `finance_company_facts`, `finance_market_history`, `finance_source_status` |
-| research-financial-markets | Market, sector, theme, event, or multi-source research without a narrower analysis | `finance_filings`, `finance_macro_series`, `finance_market_history`, `finance_source_status` |
-| setup-finance-data | Capability checks, optional Python setup, provider configuration, or Sheets access | `finance_health`, `finance_source_status` |
+<!-- routing-rules:start -->
+```json
+{
+  "routes": [
+    {
+      "skill": "analyze-company",
+      "matchAny": ["valuation", "filing", "earnings", "fundamentals"],
+      "supersedes": [],
+      "tools": ["finance_company_facts", "finance_filings", "finance_market_history", "finance_source_status"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"}
+      ]
+    },
+    {
+      "skill": "analyze-portfolio",
+      "matchAny": ["import portfolio", "normalize holdings", "portfolio composition", "portfolio exposure", "portfolio's exposure", "rebalance"],
+      "supersedes": [],
+      "tools": ["finance_import_portfolio", "finance_market_history", "finance_portfolio_analysis", "finance_read_sheet", "finance_write_sheet"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"},
+        {"field": "base currency", "when": "always"}
+      ]
+    },
+    {
+      "skill": "analyze-financial-risk",
+      "matchAny": ["stress", "risk", "drawdown", "correlation", "value at risk"],
+      "supersedes": [],
+      "tools": ["finance_market_history", "finance_portfolio_analysis", "finance_risk_metrics"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"},
+        {"field": "base currency", "when": "always"}
+      ]
+    },
+    {
+      "skill": "analyze-public-bonds",
+      "matchAny": ["tesouro", "treasury", "sovereign bond", "bond yield", "duration", "convexity"],
+      "supersedes": [],
+      "tools": ["finance_bond_analysis", "finance_macro_series", "finance_market_history"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"},
+        {"field": "base currency", "whenAny": ["compare", "versus", "cross-currency"]},
+        {"field": "tax residence", "whenAny": ["after-tax", "after tax", "tax-aware", "net of tax"]}
+      ]
+    },
+    {
+      "skill": "analyze-real-estate-funds",
+      "matchAny": ["fii", "reit", "real estate fund"],
+      "supersedes": [],
+      "tools": ["finance_company_facts", "finance_filings", "finance_market_history"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"},
+        {"field": "base currency", "whenAny": ["compare", "versus", "cross-currency"]},
+        {"field": "tax residence", "whenAny": ["after-tax", "tax-aware", "cross-jurisdiction"]}
+      ]
+    },
+    {
+      "skill": "analyze-macroeconomics",
+      "matchAny": ["macroeconomic", "inflation", "interest rate", "gdp", "monetary policy"],
+      "supersedes": [],
+      "tools": ["finance_macro_series", "finance_source_status"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"}
+      ]
+    },
+    {
+      "skill": "screen-financial-assets",
+      "matchAny": ["screen", "rank", "filter universe"],
+      "supersedes": ["analyze-company"],
+      "tools": ["finance_company_facts", "finance_market_history", "finance_source_status"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"}
+      ]
+    },
+    {
+      "skill": "research-financial-markets",
+      "matchAny": ["market research", "sector research", "market theme", "market event"],
+      "supersedes": [],
+      "tools": ["finance_filings", "finance_macro_series", "finance_market_history", "finance_source_status"],
+      "materialInputs": [
+        {"field": "asset", "when": "always"},
+        {"field": "objective", "when": "always"},
+        {"field": "as-of date", "when": "always"}
+      ]
+    },
+    {
+      "skill": "setup-finance-data",
+      "matchAny": ["configure", "setup", "data availability", "provider credential"],
+      "supersedes": [],
+      "tools": ["finance_health", "finance_source_status"],
+      "materialInputs": []
+    }
+  ]
+}
+```
+<!-- routing-rules:end -->
 
 ## Boundaries
 
 - Route company valuation with filing evidence to `$analyze-company`.
-- Route a portfolio stress request to `$analyze-financial-risk`; add `$analyze-portfolio` only when positions first require ingestion or exposure normalization.
-- Route comparisons of Brazilian sovereign bonds and U.S. Treasuries to `$analyze-public-bonds`.
-- Route installation and provider-readiness requests to `$setup-finance-data` before any analytical specialist.
-- Use `$research-financial-markets` only when no narrower analytical row owns the deliverable.
-- Use `finance_write_sheet` only for an explicitly requested persistent output and preserve its configuration, approval, and current-interaction confirmation gates.
+- Route portfolio stress to `$analyze-financial-risk`; add `$analyze-portfolio` only when positions need ingestion or normalization first.
+- Route cross-market sovereign bond comparisons to `$analyze-public-bonds`.
+- Route ranking or screening to `$screen-financial-assets`, even when its criteria include valuation.
+- Route capability and credential readiness to `$setup-finance-data` before analysis.
+- Use `$research-financial-markets` only when no narrower analytical route owns the deliverable.
+- Use `finance_write_sheet` only for explicitly requested persistence and preserve every write gate.
 
-`finance_health` and `finance_source_status` may support any route when capability readiness is uncertain; they do not require an additional analytical specialist.
+Use `finance_health` and `finance_source_status` on any route when readiness is uncertain; this does not add another analytical specialist.

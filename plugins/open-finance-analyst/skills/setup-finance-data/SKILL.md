@@ -26,7 +26,7 @@ node plugins/open-finance-analyst/scripts/setup-python.mjs --approve
 
 Never install packages globally. Never replace the command with a global `pip`, `python`, or `npm` install.
 
-For a credential-backed source, first name the unavailable capability and why it is needed. Request approval to configure that specific source. Have the user place credentials in the supported environment or secure credential store; never ask the user to paste secrets into chat, and never print, log, or commit them. Do not weaken the approval and interaction-confirmation gates on `finance_write_sheet`.
+For a credential-backed source, first name the unavailable capability and why it is needed. Read [provider credentials and permissions](references/provider-credentials.md), then request approval to configure only that source. Do not weaken the approval and interaction-confirmation gates on `finance_write_sheet`.
 
 ## Verify
 
