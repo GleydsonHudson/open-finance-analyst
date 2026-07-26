@@ -15,7 +15,22 @@
     "request": "Rank bank stocks by valuation",
     "provided_fields": ["asset", "objective", "as-of date"],
     "expected_skills": ["screen-financial-assets"],
-    "expected_questions": []
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
+    "request": "Compare REIT valuation",
+    "provided_fields": ["asset", "objective", "as-of date", "base currency"],
+    "expected_skills": ["analyze-real-estate-funds"],
+    "expected_questions": [],
+    "precedence_required": true
+  },
+  {
+    "request": "Rank REITs by valuation",
+    "provided_fields": ["asset", "objective", "as-of date"],
+    "expected_skills": ["screen-financial-assets"],
+    "expected_questions": [],
+    "precedence_required": true
   },
   {
     "request": "Compare Tesouro IPCA with a ten-year Treasury",
@@ -28,6 +43,13 @@
     "provided_fields": ["objective"],
     "expected_skills": ["setup-finance-data"],
     "expected_questions": []
+  },
+  {
+    "request": "Configure a provider credential for inflation data",
+    "provided_fields": ["objective"],
+    "expected_skills": ["setup-finance-data"],
+    "expected_questions": [],
+    "precedence_required": true
   },
   {
     "request": "Calculate the after-tax yield on a ten-year Treasury",

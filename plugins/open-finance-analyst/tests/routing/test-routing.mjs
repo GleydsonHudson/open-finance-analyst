@@ -33,20 +33,31 @@ const publicTools = [
   "finance_source_status", "finance_write_sheet",
 ];
 
-function loadRules() {
+function loadRoutingConfig() {
   const matrix = readFileSync(matrixPath, "utf8");
   const match = matrix.match(/<!-- routing-rules:start -->\s*```json\n([\s\S]+?)\n```\s*<!-- routing-rules:end -->/u);
   assert.ok(match, "routing matrix must contain structured JSON rules");
   const parsed = JSON.parse(match[1]);
   assert.ok(Array.isArray(parsed.routes));
-  return parsed.routes;
+  assert.ok(Array.isArray(parsed.precedence), "routing matrix must declare precedence rules");
+  return parsed;
 }
 
-function selectRoutes(rules, request) {
+function selectRoutes(config, request) {
   const normalized = request.toLowerCase();
-  const matching = rules.filter(({ matchAny }) => matchAny.some((term) => normalized.includes(term)));
-  const superseded = new Set(matching.flatMap(({ supersedes = [] }) => supersedes));
-  return matching.map(({ skill }) => skill).filter((skill) => !superseded.has(skill));
+  const matching = config.routes.filter(({ matchAny }) => matchAny.some((term) => normalized.includes(term)));
+  const matchedSkills = new Set(matching.map(({ skill }) => skill));
+  const suppressed = new Set();
+  for (const rule of config.precedence) {
+    const applies = matchedSkills.has(rule.primary)
+      && rule.whenAny.some((term) => normalized.includes(term));
+    if (applies) {
+      for (const skill of rule.suppresses) {
+        if (matchedSkills.has(skill)) suppressed.add(skill);
+      }
+    }
+  }
+  return matching.map(({ skill }) => skill).filter((skill) => !suppressed.has(skill));
 }
 
 function materialQuestions(rules, selectedSkills, request, providedFields) {
@@ -64,21 +75,33 @@ function materialQuestions(rules, selectedSkills, request, providedFields) {
 }
 
 test("routes each request through its structured boundary", () => {
-  const rules = loadRules();
+  const config = loadRoutingConfig();
   const cases = JSON.parse(readFileSync(casesPath, "utf8"));
   for (const fixture of cases) {
-    const selected = selectRoutes(rules, fixture.request);
+    const selected = selectRoutes(config, fixture.request);
     assert.deepEqual(selected, fixture.expected_skills, fixture.request);
     assert.deepEqual(
-      materialQuestions(rules, selected, fixture.request, fixture.provided_fields),
+      materialQuestions(config.routes, selected, fixture.request, fixture.provided_fields),
       fixture.expected_questions,
       `${fixture.request}: material questions`,
     );
   }
 });
 
+test("fails overlap cases when primary-deliverable precedence is removed", () => {
+  const config = loadRoutingConfig();
+  const cases = JSON.parse(readFileSync(casesPath, "utf8"));
+  const mutated = { ...config, precedence: [] };
+  for (const fixture of cases.filter(({ precedence_required }) => precedence_required)) {
+    assert.notDeepEqual(selectRoutes(mutated, fixture.request), fixture.expected_skills, fixture.request);
+  }
+  const genuineMulti = cases.find(({ request }) => request.includes("normalize holdings"));
+  assert.deepEqual(selectRoutes(config, genuineMulti.request), genuineMulti.expected_skills);
+  assert.deepEqual(selectRoutes(mutated, genuineMulti.request), genuineMulti.expected_skills);
+});
+
 test("declares the exact specialist and Task 8 tool sets", () => {
-  const rules = loadRules();
+  const { routes: rules } = loadRoutingConfig();
   assert.deepEqual(rules.map(({ skill }) => skill).sort(), Object.keys(expectedToolsBySkill).sort());
   for (const rule of rules) {
     assert.deepEqual([...rule.tools].sort(), expectedToolsBySkill[rule.skill], `${rule.skill}: exact tools`);
