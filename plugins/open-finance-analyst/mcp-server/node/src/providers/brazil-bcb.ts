@@ -1,13 +1,23 @@
 import { createCacheKey } from "../cache.js";
 import { ProviderError, type Observation, type ToolEnvelope } from "../contracts.js";
-import { HttpClient, isoNow, seriesQuality, type FetchLike, type ProviderCache, withCache } from "./http.js";
+import { z } from "zod";
 
-// Official SGS JSON resources verified in the BCB open-data catalog 2026-07-26:
-// https://dadosabertos.bcb.gov.br/
+import {
+  HttpClient,
+  isoNow,
+  parseProviderPayload,
+  seriesQuality,
+  type FetchLike,
+  type ProviderCache,
+  withCache,
+} from "./http.js";
+
+// Public, no-key SGS JSON access verified in the official BCB open-data catalog 2026-07-26:
+// https://dadosabertos.bcb.gov.br/dataset/1178-sgs
 const BASE_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs";
 const CACHE_TTL_MS = 15 * 60_000;
 
-type BcbRecord = { data: string; valor: string };
+const BcbResponseSchema = z.array(z.object({ data: z.string(), valor: z.string() }));
 export type BcbSeries = { observations: Observation[]; seriesId: number };
 
 function normalizeDate(date: string): string {
@@ -16,6 +26,15 @@ function normalizeDate(date: string): string {
     throw new ProviderError({ provider: "brazil-bcb", code: "invalid_response", retryable: false });
   }
   return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function bcbValue(value: string): number | null {
+  if (value === "") return null;
+  const parsed = Number(value.replace(",", "."));
+  if (!Number.isFinite(parsed)) {
+    throw new ProviderError({ provider: "brazil-bcb", code: "invalid_response", retryable: false });
+  }
+  return parsed;
 }
 
 export class BrazilBcbProvider {
@@ -34,11 +53,11 @@ export class BrazilBcbProvider {
     const url = `${BASE_URL}.${seriesId}/dados?formato=json`;
     const key = createCacheKey("brazil-bcb", "/dados/serie", { seriesId, unit });
     return withCache(this.#cache, key, CACHE_TTL_MS, async () => {
-      const response = await this.#http.getJson<BcbRecord[]>(url);
+      const response = parseProviderPayload(BcbResponseSchema, await this.#http.getJson(url), "brazil-bcb");
       const observations = response.map(({ data, valor }) => ({
         date: normalizeDate(data),
         unit,
-        value: valor === "" ? null : Number(valor.replace(",", ".")),
+        value: bcbValue(valor),
       }));
       const retrievedAt = isoNow();
       return {

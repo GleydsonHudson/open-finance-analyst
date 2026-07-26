@@ -19,4 +19,15 @@ describe("WorldBankProvider", () => {
     ]);
     expect(result.sources[0]?.url).toContain("/v2/country/USA/indicator/NY.GDP.MKTP.CD");
   });
+
+  it("rejects structurally malformed indicator records", async () => {
+    const provider = new WorldBankProvider(
+      fixtureFetch({ "/v2/country/USA/indicator/NY.GDP.MKTP.CD": "world-bank-series-malformed.json" }),
+      new MemoryCache(),
+    );
+
+    await expect(provider.getSeries("NY.GDP.MKTP.CD", "USA")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
 });

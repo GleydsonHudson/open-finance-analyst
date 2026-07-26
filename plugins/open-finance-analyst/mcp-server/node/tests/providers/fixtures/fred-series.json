@@ -1,6 +1,8 @@
 {
   "metadata": {
     "officialDocumentation": "https://fred.stlouisfed.org/docs/api/fred/series_observations.html",
+    "verifiedEndpoint": "https://api.stlouisfed.org/fred/series/observations",
+    "access": { "authentication": "registered API key required", "terms": "https://fred.stlouisfed.org/docs/api/terms_of_use.html" },
     "retrievedAt": "2026-07-26"
   },
   "body": {

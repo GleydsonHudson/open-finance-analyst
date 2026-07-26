@@ -1,6 +1,8 @@
 {
   "metadata": {
     "officialDocumentation": "https://dadosabertos.bcb.gov.br/dataset/1178-sgs",
+    "verifiedEndpoint": "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados?formato=json",
+    "access": { "authentication": "none", "terms": "BCB public open-data service" },
     "retrievedAt": "2026-07-26"
   },
   "body": [

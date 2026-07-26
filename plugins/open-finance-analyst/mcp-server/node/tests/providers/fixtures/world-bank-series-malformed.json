@@ -1,0 +1,9 @@
+{
+  "metadata": {
+    "officialDocumentation": "https://datahelpdesk.worldbank.org/knowledgebase/articles/889392-about-the-indicators-api-documentation",
+    "verifiedEndpoint": "https://api.worldbank.org/v2/country/{country}/indicator/{indicator}",
+    "access": { "authentication": "none", "terms": "World Bank Indicators API public access" },
+    "retrievedAt": "2026-07-26"
+  },
+  "body": [{ "lastupdated": "2026-06-24" }, [{ "date": 2024, "value": "not-a-number" }]]
+}

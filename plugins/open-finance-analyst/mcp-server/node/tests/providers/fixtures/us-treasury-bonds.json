@@ -1,6 +1,8 @@
 {
   "metadata": {
     "officialDocumentation": "https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/",
+    "verifiedEndpoint": "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query",
+    "access": { "authentication": "none", "terms": "https://fiscaldata.treasury.gov/api-documentation/#license-and-authorization" },
     "retrievedAt": "2026-07-26"
   },
   "body": {

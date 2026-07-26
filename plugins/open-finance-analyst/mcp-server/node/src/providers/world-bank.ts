@@ -1,14 +1,26 @@
 import { createCacheKey } from "../cache.js";
 import { ProviderError, type Observation, type ToolEnvelope } from "../contracts.js";
-import { HttpClient, isoNow, seriesQuality, type FetchLike, type ProviderCache, withCache } from "./http.js";
+import { z } from "zod";
+
+import {
+  HttpClient,
+  isoNow,
+  parseProviderPayload,
+  seriesQuality,
+  type FetchLike,
+  type ProviderCache,
+  withCache,
+} from "./http.js";
 
 // Official v2 structure and key-free access verified 2026-07-26:
 // https://datahelpdesk.worldbank.org/knowledgebase/articles/889392-about-the-indicators-api-documentation
 const BASE_URL = "https://api.worldbank.org/v2";
 const CACHE_TTL_MS = 60 * 60_000;
 
-type WorldBankRecord = { date: string; value: number | null };
-type WorldBankResponse = [{ lastupdated?: string }, WorldBankRecord[] | null];
+const WorldBankResponseSchema = z.tuple([
+  z.object({ lastupdated: z.string().optional() }).passthrough(),
+  z.array(z.object({ date: z.string(), value: z.number().finite().nullable() }).passthrough()).nullable(),
+]);
 export type WorldBankSeries = { country: string; indicator: string; observations: Observation[] };
 
 export class WorldBankProvider {
@@ -28,7 +40,7 @@ export class WorldBankProvider {
     const url = `${BASE_URL}${path}?format=json&per_page=1000`;
     const key = createCacheKey("world-bank", path, { country, indicator });
     return withCache(this.#cache, key, CACHE_TTL_MS, async () => {
-      const response = await this.#http.getJson<WorldBankResponse>(url);
+      const response = parseProviderPayload(WorldBankResponseSchema, await this.#http.getJson(url), "world-bank");
       const observations = (response[1] ?? []).map(({ date, value }) => ({ date, unit: indicator, value }));
       const retrievedAt = isoNow();
       return {

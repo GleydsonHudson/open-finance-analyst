@@ -1,14 +1,30 @@
 import { createCacheKey } from "../cache.js";
 import { ProviderError, type ToolEnvelope } from "../contracts.js";
-import { HttpClient, isoNow, type FetchLike, type ProviderCache, withCache } from "./http.js";
+import { z } from "zod";
 
-// Official CKAN action API and Tesouro Direto resource verified 2026-07-26:
+import {
+  HttpClient,
+  isoNow,
+  parseProviderPayload,
+  type FetchLike,
+  type ProviderCache,
+  withCache,
+} from "./http.js";
+
+// Public, no-key CKAN access and ODbL-licensed Tesouro Direto resource verified 2026-07-26:
 // https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show?id=taxas-dos-titulos-ofertados-pelo-tesouro-direto
 const PACKAGE_URL = "https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show?id=taxas-dos-titulos-ofertados-pelo-tesouro-direto";
 const CACHE_TTL_MS = 15 * 60_000;
 
-type CkanResource = { format: string; last_modified?: string; state: string; url: string };
-type CkanResponse = { result: { metadata_modified?: string; resources: CkanResource[] }; success: boolean };
+const CkanResponseSchema = z.object({
+  result: z.object({
+    metadata_modified: z.string().optional(),
+    resources: z.array(
+      z.object({ format: z.string(), last_modified: z.string().optional(), state: z.string(), url: z.string().url() }),
+    ),
+  }),
+  success: z.boolean(),
+});
 export type BrazilTreasuryBond = {
   baseDate: string;
   buyPrice: number | null;
@@ -30,7 +46,10 @@ function isoBrazilDate(value: string): string {
 function localizedNumber(value: string): number | null {
   if (value.trim() === "") return null;
   const parsed = Number(value.replace(/\./g, "").replace(",", "."));
-  return Number.isFinite(parsed) ? parsed : null;
+  if (!Number.isFinite(parsed)) {
+    throw new ProviderError({ provider: "brazil-treasury", code: "invalid_response", retryable: false });
+  }
+  return parsed;
 }
 
 function parseBonds(csv: string): BrazilTreasuryBond[] {
@@ -67,7 +86,11 @@ export class BrazilTreasuryProvider {
   getBonds(): Promise<ToolEnvelope<{ bonds: BrazilTreasuryBond[] }>> {
     const key = createCacheKey("brazil-treasury", "/tesouro-direto/rates", {});
     return withCache(this.#cache, key, CACHE_TTL_MS, async () => {
-      const metadata = await this.#http.getJson<CkanResponse>(PACKAGE_URL);
+      const metadata = parseProviderPayload(
+        CkanResponseSchema,
+        await this.#http.getJson(PACKAGE_URL),
+        "brazil-treasury",
+      );
       const resource = metadata.result.resources.find(
         ({ format, state }) => format.toUpperCase() === "CSV" && state === "active",
       );

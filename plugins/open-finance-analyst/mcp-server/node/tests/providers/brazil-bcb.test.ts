@@ -19,4 +19,15 @@ describe("BrazilBcbProvider", () => {
     ]);
     expect(result.quality).toBe("partial");
   });
+
+  it("rejects malformed SGS numeric values", async () => {
+    const provider = new BrazilBcbProvider(
+      fixtureFetch({ "bcdata.sgs.1178": "brazil-bcb-series-malformed.json" }),
+      new MemoryCache(),
+    );
+
+    await expect(provider.getSeries(1178, "percent_per_year")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
 });

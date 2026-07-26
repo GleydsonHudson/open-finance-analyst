@@ -1,0 +1,9 @@
+{
+  "metadata": {
+    "officialDocumentation": "https://www.tesourotransparente.gov.br/temas/divida-publica-federal/tesouro-direto",
+    "verifiedEndpoint": "https://www.tesourotransparente.gov.br/ckan/api/3/action/package_show?id=taxas-dos-titulos-ofertados-pelo-tesouro-direto",
+    "access": { "authentication": "none", "terms": "Open Data Commons ODbL" },
+    "retrievedAt": "2026-07-26"
+  },
+  "body": { "success": true, "result": { "resources": "not-an-array" } }
+}

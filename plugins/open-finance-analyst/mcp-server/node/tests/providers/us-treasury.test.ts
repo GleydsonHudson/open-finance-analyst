@@ -26,4 +26,21 @@ describe("UsTreasuryProvider", () => {
     ]);
     expect(result.sources[0]?.url).toContain("auctions_query");
   });
+
+  it("normalizes documented null markers and rejects malformed numbers", async () => {
+    const nullProvider = new UsTreasuryProvider(
+      fixtureFetch({ auctions_query: "us-treasury-bonds-null.json" }),
+      new MemoryCache(),
+    );
+    const malformedProvider = new UsTreasuryProvider(
+      fixtureFetch({ auctions_query: "us-treasury-bonds-malformed.json" }),
+      new MemoryCache(),
+    );
+
+    await expect(nullProvider.getBonds(1)).resolves.toMatchObject({
+      data: { bonds: [{ couponRate: null, highYield: null }] },
+      quality: "partial",
+    });
+    await expect(malformedProvider.getBonds(1)).rejects.toMatchObject({ code: "invalid_response" });
+  });
 });

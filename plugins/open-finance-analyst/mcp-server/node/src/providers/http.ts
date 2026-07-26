@@ -1,4 +1,5 @@
 import { ProviderError, type ToolEnvelope } from "../contracts.js";
+import { type z } from "zod";
 
 export type FetchLike = typeof fetch;
 export type ProviderCache = {
@@ -95,6 +96,7 @@ export class HttpClient {
       try {
         response = await this.#fetch(parsed, { headers: this.#headers, signal: controller.signal });
       } catch (cause) {
+        clearTimeout(timeout);
         const timedOut = controller.signal.aborted;
         throw new ProviderError({
           provider: this.#provider,
@@ -102,16 +104,18 @@ export class HttpClient {
           retryable: timedOut,
           cause,
         });
-      } finally {
-        clearTimeout(timeout);
       }
 
       const retryableStatus = response.status === 429 || response.status >= 500;
       if (retryableStatus && attempt < this.#maxRetries) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
         await this.#sleep(retryDelay(response, attempt));
         continue;
       }
       if (!response.ok) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
         throw new ProviderError({
           provider: this.#provider,
           code: retryableStatus ? "upstream_unavailable" : "upstream_rejected",
@@ -121,16 +125,62 @@ export class HttpClient {
 
       const declaredLength = Number(response.headers.get("content-length"));
       if (Number.isFinite(declaredLength) && declaredLength > this.#maxResponseBytes) {
+        clearTimeout(timeout);
+        await response.body?.cancel();
         throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
       }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > this.#maxResponseBytes) {
-        throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
+
+      try {
+        return await this.readBoundedBody(response, controller.signal);
+      } finally {
+        clearTimeout(timeout);
       }
-      return new TextDecoder().decode(bytes);
     }
 
     throw new ProviderError({ provider: this.#provider, code: "upstream_unavailable", retryable: true });
+  }
+
+  private async readBoundedBody(response: Response, signal: AbortSignal): Promise<string> {
+    if (response.body === null) {
+      return "";
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let rejectOnAbort: ((reason: ProviderError) => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      rejectOnAbort = reject;
+    });
+    const onAbort = () => {
+      rejectOnAbort?.(new ProviderError({ provider: this.#provider, code: "timeout", retryable: true }));
+      void reader.cancel();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      while (true) {
+        const { done, value } = await Promise.race([reader.read(), aborted]);
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > this.#maxResponseBytes) {
+          await reader.cancel();
+          throw new ProviderError({ provider: this.#provider, code: "response_too_large", retryable: false });
+        }
+        chunks.push(value);
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      reader.releaseLock();
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
   }
 
   private async waitForRateLimit(): Promise<void> {
@@ -168,4 +218,16 @@ export function seriesQuality(observations: Array<{ value: number | null }>) {
 
 export function isoNow(): string {
   return new Date().toISOString();
+}
+
+export function parseProviderPayload<TSchema extends z.ZodTypeAny>(
+  schema: TSchema,
+  value: unknown,
+  provider: string,
+): z.infer<TSchema> {
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    throw new ProviderError({ provider, code: "invalid_response", retryable: false, cause: result.error });
+  }
+  return result.data;
 }

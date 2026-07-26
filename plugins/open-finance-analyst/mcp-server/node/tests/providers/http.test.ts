@@ -47,4 +47,53 @@ describe("HttpClient", () => {
     expect(error).toMatchObject({ code: "response_too_large", message: "Provider error [test:response_too_large]" });
     expect(JSON.stringify(error)).not.toContain(secret);
   });
+
+  it("cancels a chunked body as soon as the byte limit is exceeded", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("123"));
+        controller.enqueue(new TextEncoder().encode("456"));
+        controller.enqueue(new TextEncoder().encode("789"));
+      },
+    });
+    const client = new HttpClient({
+      fetch: async () => new Response(body, { status: 200 }),
+      maxResponseBytes: 5,
+      provider: "test",
+    });
+
+    await expect(client.getText("https://official.example/chunked")).rejects.toMatchObject({
+      code: "response_too_large",
+    });
+    expect(cancelled).toBe(true);
+  });
+
+  it("keeps the timeout active while a response body stalls", async () => {
+    let cancelled = false;
+    let requestSignal: AbortSignal | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+      },
+    });
+    const client = new HttpClient({
+      fetch: async (_input, init) => {
+        requestSignal = init?.signal ?? undefined;
+        return new Response(body, { status: 200 });
+      },
+      provider: "test",
+      timeoutMs: 10,
+    });
+
+    await expect(client.getText("https://official.example/stalled")).rejects.toMatchObject({ code: "timeout" });
+    expect(requestSignal?.aborted).toBe(true);
+    expect(cancelled).toBe(true);
+  });
 });

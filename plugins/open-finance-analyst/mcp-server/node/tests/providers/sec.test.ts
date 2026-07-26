@@ -35,4 +35,18 @@ describe("SecProvider", () => {
       },
     ]);
   });
+
+  it("rejects malformed company facts and submissions safely", async () => {
+    const provider = new SecProvider(
+      fixtureFetch({
+        companyfacts: "sec-companyfacts-malformed.json",
+        submissions: "sec-submissions-malformed.json",
+      }),
+      new MemoryCache(),
+      "OpenFinance contact@example.com",
+    );
+
+    await expect(provider.getCompanyFacts("320193")).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(provider.getFilings("320193")).rejects.toMatchObject({ code: "invalid_response" });
+  });
 });

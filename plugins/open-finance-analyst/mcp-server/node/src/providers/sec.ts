@@ -1,6 +1,15 @@
 import { createCacheKey } from "../cache.js";
 import { ProviderError, type ToolEnvelope } from "../contracts.js";
-import { HttpClient, isoNow, type FetchLike, type ProviderCache, withCache } from "./http.js";
+import { z } from "zod";
+
+import {
+  HttpClient,
+  isoNow,
+  parseProviderPayload,
+  type FetchLike,
+  type ProviderCache,
+  withCache,
+} from "./http.js";
 
 // Official endpoint and access policy verified 2026-07-26:
 // https://www.sec.gov/search-filings/edgar-application-programming-interfaces
@@ -8,19 +17,25 @@ import { HttpClient, isoNow, type FetchLike, type ProviderCache, withCache } fro
 const BASE_URL = "https://data.sec.gov";
 const CACHE_TTL_MS = 5 * 60_000;
 
-type SecSubmissions = {
-  cik: string;
-  name: string;
-  filings: {
-    recent: {
-      accessionNumber: string[];
-      filingDate: string[];
-      form: string[];
-      primaryDocument: string[];
-      reportDate: string[];
-    };
-  };
-};
+const SecSubmissionsSchema = z.object({
+  cik: z.string(),
+  name: z.string(),
+  filings: z.object({
+    recent: z.object({
+      accessionNumber: z.array(z.string()),
+      filingDate: z.array(z.string()),
+      form: z.array(z.string()),
+      primaryDocument: z.array(z.string()),
+      reportDate: z.array(z.string()),
+    }),
+  }),
+});
+
+const SecCompanyFactsSchema = z.object({
+  cik: z.number().int().nonnegative(),
+  entityName: z.string(),
+  facts: z.record(z.unknown()),
+});
 
 export type SecFiling = {
   accessionNumber: string;
@@ -31,7 +46,7 @@ export type SecFiling = {
 };
 
 export type SecFilings = { cik: string; filings: SecFiling[]; name: string };
-export type SecCompanyFacts = { cik: number; entityName: string; facts: Record<string, unknown> };
+export type SecCompanyFacts = z.infer<typeof SecCompanyFactsSchema>;
 
 function normalizeCik(cik: string): string {
   if (!/^\d{1,10}$/.test(cik)) {
@@ -62,7 +77,7 @@ export class SecProvider {
     const url = `${BASE_URL}/api/xbrl/companyfacts/CIK${normalized}.json`;
     const key = createCacheKey("sec", "/api/xbrl/companyfacts", { cik: normalized });
     return withCache(this.#cache, key, CACHE_TTL_MS, async () => {
-      const data = await this.#http.getJson<SecCompanyFacts>(url);
+      const data = parseProviderPayload(SecCompanyFactsSchema, await this.#http.getJson(url), "sec");
       const retrievedAt = isoNow();
       return { data, quality: "verified", retrievedAt, sources: [{ provider: "sec", retrievedAt, url }], warnings: [] };
     });
@@ -73,7 +88,7 @@ export class SecProvider {
     const url = `${BASE_URL}/submissions/CIK${normalized}.json`;
     const key = createCacheKey("sec", "/submissions", { cik: normalized });
     return withCache(this.#cache, key, CACHE_TTL_MS, async () => {
-      const response = await this.#http.getJson<SecSubmissions>(url);
+      const response = parseProviderPayload(SecSubmissionsSchema, await this.#http.getJson(url), "sec");
       const recent = response.filings.recent;
       const filings = recent.accessionNumber.map((accessionNumber, index) => ({
         accessionNumber,

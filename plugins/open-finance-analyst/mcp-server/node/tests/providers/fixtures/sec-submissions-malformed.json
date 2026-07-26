@@ -1,0 +1,9 @@
+{
+  "metadata": {
+    "officialDocumentation": "https://www.sec.gov/search-filings/edgar-application-programming-interfaces",
+    "verifiedEndpoint": "https://data.sec.gov/submissions/CIK##########.json",
+    "access": { "authentication": "declared User-Agent, no API key", "terms": "https://www.sec.gov/about/developer-resources" },
+    "retrievedAt": "2026-07-26"
+  },
+  "body": { "cik": "0000320193", "name": "Apple Inc.", "filings": { "recent": { "accessionNumber": "not-an-array" } } }
+}

@@ -15,4 +15,14 @@ describe("FredProvider", () => {
     expect(result.quality).toBe("partial");
     expect(result.sources[0]?.url).not.toContain(secret);
   });
+
+  it("rejects malformed numeric observations", async () => {
+    const provider = new FredProvider(
+      fixtureFetch({ observations: "fred-series-malformed.json" }),
+      new MemoryCache(),
+      "abcdefghijklmnopqrstuvwxyz123456",
+    );
+
+    await expect(provider.getSeries("DGS10")).rejects.toMatchObject({ code: "invalid_response" });
+  });
 });

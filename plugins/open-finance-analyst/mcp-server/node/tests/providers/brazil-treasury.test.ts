@@ -28,4 +28,21 @@ describe("BrazilTreasuryProvider", () => {
     expect(result.sources).toHaveLength(2);
     expect(fetcher.calls).toHaveLength(2);
   });
+
+  it("rejects malformed CKAN metadata and malformed localized numbers", async () => {
+    const malformedMetadata = new BrazilTreasuryProvider(
+      fixtureFetch({ package_show: "brazil-treasury-package-malformed.json" }),
+      new MemoryCache(),
+    );
+    const malformedCsv = new BrazilTreasuryProvider(
+      fixtureFetch({
+        package_show: "brazil-treasury-package.json",
+        precotaxatesourodireto: "brazil-treasury-bonds-malformed.json",
+      }),
+      new MemoryCache(),
+    );
+
+    await expect(malformedMetadata.getBonds()).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(malformedCsv.getBonds()).rejects.toMatchObject({ code: "invalid_response" });
+  });
 });
